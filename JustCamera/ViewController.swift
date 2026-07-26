@@ -7,30 +7,429 @@
 
 import UIKit
 import AVFoundation
-import ReplayKit
-
-class ViewController: UIViewController {
-    
+import Photos
+import AVKit
+ 
+final class ViewController: UIViewController {
+ 
+    @IBOutlet weak var darkView: UIView!
     @IBOutlet weak var videoView: UIView!
     @IBOutlet weak var flipButton: UIButton!
     @IBOutlet weak var recordButton: UIButton!
     @IBOutlet weak var saveVideoIndicatorView: UIActivityIndicatorView!
-    var captureSession: AVCaptureSession!
-    var previewLayer: AVCaptureVideoPreviewLayer!
-    var currentCameraPosition: AVCaptureDevice.Position = .back
-    var isRecording = false // Флаг записи экрана
-    let sessionQueue = DispatchQueue(label: "camera.session.queue")
-    
+
+    private let sessionQueue = DispatchQueue(label: "camera.session.queue")
+    private let videoOutputQueue = DispatchQueue(label: "camera.video.output.queue")
+    private let audioOutputQueue = DispatchQueue(label: "camera.audio.output.queue")
+    private let writerQueue = DispatchQueue(label: "camera.writer.queue")
+
+    private var captureSession: AVCaptureSession!
+    private var previewLayer: AVCaptureVideoPreviewLayer!
+
+    private var videoDataOutput: AVCaptureVideoDataOutput!
+    private var audioDataOutput: AVCaptureAudioDataOutput!
+
+    private var currentVideoInput: AVCaptureDeviceInput?
+    private var currentAudioInput: AVCaptureDeviceInput?
+
+    private var currentCameraPosition: AVCaptureDevice.Position = .back
+    private var isRecording = false
+
+    private var assetWriter: AVAssetWriter?
+    private var videoInput: AVAssetWriterInput?
+    private var audioInput: AVAssetWriterInput?
+    private var outputURL: URL?
+
+    private var sessionStarted = false
+    private var startTime: CMTime = .zero
+    private var currentVideoDimensions: CMVideoDimensions?
+
     override func viewDidLoad() {
         super.viewDidLoad()
         setupCaptureSession()
+        prepareWriterToSaveVideoToDiskWithoutDelay()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        updatePreviewOrientation()
+        previewLayer?.frame = videoView.bounds
+    }
+
+    @IBAction func flipClicked(_ sender: Any) {
+        flipCamera()
+    }
+
+    @IBAction func recordClicked(_ sender: UIButton) {
+        if isRecording {
+            saveVideoIndicatorView.startAnimating()
+            stopRecording(isNeedToSaveToFile: true)
+        } else {
+            saveVideoIndicatorView.stopAnimating()
+            startRecording()
+        }
+    }
+
+    @IBAction func toogleZoomClicked(_ sender: UIButton) {
+        guard let device = currentVideoInput?.device else { return }
+
+        do {
+            try device.lockForConfiguration()
+            if sender.isSelected {
+                device.videoZoomFactor = 1.0
+            } else {
+                let zoom = min(2.0, device.activeFormat.videoMaxZoomFactor)
+                device.videoZoomFactor = zoom
+            }
+            sender.isSelected.toggle()
+            device.unlockForConfiguration()
+        } catch {
+            print("Zoom error: \(error)")
+        }
     }
     
-    override func viewWillLayoutSubviews() {
-        super.viewWillLayoutSubviews()
+    private func prepareWriterToSaveVideoToDiskWithoutDelay() {
+        // Когда первый раз запускаешь запись в файл происходит пролагивание и первые пара секунд видео не записываются.Поэтому со старта аплика запускают запись и тут же останавливаю чтобы следующий файл сразу записывался нормально
+         
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0/*2*/ ) { // Можно убрать тут задержку, она нужна чтобы работало когда дебажишь
+            self.startRecording()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+                self.stopRecording(isNeedToSaveToFile: false)
+            }
+        }
+    }
+
+    private func setupCaptureSession() {
+        captureSession = AVCaptureSession()
+
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+
+            self.captureSession.beginConfiguration()
+
+//            if self.captureSession.canSetSessionPreset(.hd4K3840x2160) {
+//                self.captureSession.sessionPreset = .hd4K3840x2160
+//            } else {
+                self.captureSession.sessionPreset = .hd1920x1080
+//            }
+
+            do {
+                try self.configureVideoInput(position: self.currentCameraPosition)
+                try self.configureAudioInput()
+                self.configureVideoOutput()
+                self.configureAudioOutput()
+            } catch {
+                print("Capture session setup failed: \(error)")
+            }
+
+            self.captureSession.commitConfiguration()
+
+            DispatchQueue.main.async {
+                self.previewLayer = AVCaptureVideoPreviewLayer(session: self.captureSession)
+                self.previewLayer.videoGravity = .resizeAspectFill
+                self.previewLayer.frame = self.videoView.bounds
+                self.videoView.layer.addSublayer(self.previewLayer)
+                self.updatePreviewOrientation()
+            }
+
+            self.captureSession.startRunning()
+        }
+    }
+
+    private func configureVideoInput(position: AVCaptureDevice.Position) throws {
+        guard let camera = camera(for: position) else {
+            throw NSError(domain: "Camera", code: -1, userInfo: [
+                NSLocalizedDescriptionKey: "Camera not found"
+            ])
+        }
+
+        let input = try AVCaptureDeviceInput(device: camera)
+
+        if let currentVideoInput {
+            captureSession.removeInput(currentVideoInput)
+        }
+
+        guard captureSession.canAddInput(input) else {
+            throw NSError(domain: "Camera", code: -2, userInfo: [
+                NSLocalizedDescriptionKey: "Cannot add video input"
+            ])
+        }
+
+        captureSession.addInput(input)
+        currentVideoInput = input
+    }
+
+    private func configureAudioInput() throws {
+        guard let microphone = AVCaptureDevice.default(for: .audio) else {
+            throw NSError(domain: "Audio", code: -1, userInfo: [
+                NSLocalizedDescriptionKey: "Microphone not found"
+            ])
+        }
+
+        let input = try AVCaptureDeviceInput(device: microphone)
+
+        guard captureSession.canAddInput(input) else {
+            throw NSError(domain: "Audio", code: -2, userInfo: [
+                NSLocalizedDescriptionKey: "Cannot add audio input"
+            ])
+        }
+
+        captureSession.addInput(input)
+        currentAudioInput = input
+    }
+
+    private func configureVideoOutput() {
+        videoDataOutput = AVCaptureVideoDataOutput()
+        videoDataOutput.alwaysDiscardsLateVideoFrames = true
+        videoDataOutput.videoSettings = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+        ]
+        videoDataOutput.setSampleBufferDelegate(self, queue: videoOutputQueue)
+
+        guard captureSession.canAddOutput(videoDataOutput) else {
+            print("Cannot add video output")
+            return
+        }
+
+        captureSession.addOutput(videoDataOutput)
+    }
+
+    private func configureAudioOutput() {
+        audioDataOutput = AVCaptureAudioDataOutput()
+        audioDataOutput.setSampleBufferDelegate(self, queue: audioOutputQueue)
+
+        guard captureSession.canAddOutput(audioDataOutput) else {
+            print("Cannot add audio output")
+            return
+        }
+
+        captureSession.addOutput(audioDataOutput)
+    }
+
+    private func camera(for position: AVCaptureDevice.Position) -> AVCaptureDevice? {
+        let devices = AVCaptureDevice.DiscoverySession(
+            deviceTypes: [.builtInWideAngleCamera],
+            mediaType: .video,
+            position: .unspecified
+        ).devices
+
+        return devices.first { $0.position == position }
+    }
+
+    @objc
+    private func flipCamera() {
+        sessionQueue.async { [weak self] in
+            guard let self else { return }
+
+            self.captureSession.beginConfiguration()
+
+            let newPosition: AVCaptureDevice.Position = self.currentCameraPosition == .back ? .front : .back
+
+            do {
+                try self.configureVideoInput(position: newPosition)
+                self.currentCameraPosition = newPosition
+
+                if let connection = self.videoDataOutput?.connection(with: .video),
+                   connection.isVideoMirroringSupported {
+                    connection.videoOrientation = .landscapeRight
+                    connection.isVideoMirrored = (newPosition == .front)
+                }
+            } catch {
+                print("Flip camera error: \(error)")
+            }
+
+            self.captureSession.commitConfiguration()
+
+            DispatchQueue.main.async {
+                self.updatePreviewOrientation()
+            }
+        }
+    }
+
+    private func startRecording() {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("camera.mp4")
+
+        try? FileManager.default.removeItem(at: url)
+
+        outputURL = url
+        assetWriter = nil
+        videoInput = nil
+        audioInput = nil
+        sessionStarted = false
+        startTime = .zero
+        currentVideoDimensions = nil
+
+//        if let connection = videoDataOutput.connection(with: .video) {
+//            if connection.isVideoStabilizationSupported {
+//                connection.preferredVideoStabilizationMode = .cinematic
+//            }
+//            captureSession.beginConfiguration()
+//            captureSession.sessionPreset = .hd4K3840x2160
+//            captureSession.commitConfiguration()
+//        }
         
-        // Обновляем слой камеры в зависимости от ориентации устройства
-        guard let connection = previewLayer.connection else { return }
+        isRecording = true
+        print("Recording started → \(url.path)")
+    }
+
+    private func stopRecording(isNeedToSaveToFile: Bool) {
+//        if let connection = videoDataOutput.connection(with: .video) {
+//            if connection.isVideoStabilizationSupported {
+//                connection.preferredVideoStabilizationMode = .standard
+//            }
+//            captureSession.beginConfiguration()
+//            captureSession.sessionPreset = .hd1920x1080
+//            captureSession.commitConfiguration()
+//        }
+        
+        isRecording = false
+
+        writerQueue.async { [weak self] in
+            guard let self else { return }
+
+            guard let writer = self.assetWriter else {
+                DispatchQueue.main.async {
+                    self.saveVideoIndicatorView.stopAnimating()
+                }
+                return
+            }
+
+            self.videoInput?.markAsFinished()
+            self.audioInput?.markAsFinished()
+
+            writer.finishWriting { [weak self] in
+                guard let self, let url = self.outputURL else { return }
+
+                DispatchQueue.main.async {
+                    if isNeedToSaveToFile {
+                        self.saveVideoToPhotos(url: url) { error in
+                            self.saveVideoIndicatorView.stopAnimating()
+                            if let error {
+                                print("Save error: \(error)")
+                            } else {
+                                print("Saved to Photos")
+                            }
+                            
+                        }
+                    } else {
+                        self.darkView.alpha = 0
+                        self.saveVideoIndicatorView.stopAnimating()
+                    }
+//                    self.presentRecordedVideoPlayer(url: url)
+                }
+            }
+        }
+    }
+    
+    private func presentRecordedVideoPlayer(url: URL) {
+        let player = AVPlayer(url: url)
+        let playerVC = AVPlayerViewController()
+        playerVC.player = player
+        playerVC.allowsPictureInPicturePlayback = true
+        playerVC.canStartPictureInPictureAutomaticallyFromInline = true
+
+        if #available(iOS 15.0, *) {
+            playerVC.modalPresentationStyle = .pageSheet
+            if let sheet = playerVC.sheetPresentationController {
+                sheet.detents = [.medium()]
+                sheet.prefersGrabberVisible = true
+            }
+        } else {
+            playerVC.modalPresentationStyle = .formSheet
+        }
+
+        present(playerVC, animated: true) {
+            player.play()
+        }
+    }
+
+    private func setupWriterIfNeeded(with videoBuffer: CMSampleBuffer) {
+        guard assetWriter == nil, let outputURL else { return }
+
+        do {
+            let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+
+            let format = CMSampleBufferGetFormatDescription(videoBuffer)!
+            let dimensions = CMVideoFormatDescriptionGetDimensions(format)
+            currentVideoDimensions = dimensions
+
+            let videoSettings: [String: Any] = [
+                AVVideoCodecKey: AVVideoCodecType.h264,
+                AVVideoWidthKey: Int(dimensions.width),
+                AVVideoHeightKey: Int(dimensions.height),
+                AVVideoCompressionPropertiesKey: [
+                    AVVideoAverageBitRateKey: 8_000_000,
+                    AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
+                ]
+            ]
+
+            let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+            vInput.expectsMediaDataInRealTime = true
+
+            let audioSettings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVNumberOfChannelsKey: 2,
+                AVSampleRateKey: 44_100,
+                AVEncoderBitRateKey: 128_000
+            ]
+
+            let aInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+            aInput.expectsMediaDataInRealTime = true
+
+            if writer.canAdd(vInput) { writer.add(vInput) }
+            if writer.canAdd(aInput) { writer.add(aInput) }
+
+            assetWriter = writer
+            videoInput = vInput
+            audioInput = aInput
+        } catch {
+            print("Writer setup error: \(error)")
+        }
+    }
+
+    private func handleVideo(_ sampleBuffer: CMSampleBuffer) {
+        guard isRecording else { return }
+        if assetWriter == nil {
+            setupWriterIfNeeded(with: sampleBuffer)
+        }
+        
+        writerQueue.async { [weak self] in
+            guard let self else { return }
+            guard let writer = self.assetWriter,
+                  let input = self.videoInput else { return }
+
+            if !self.sessionStarted {
+                self.startTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+                writer.startWriting()
+                writer.startSession(atSourceTime: self.startTime)
+                self.sessionStarted = true
+            }
+            guard writer.status == .writing else { return }
+            if input.isReadyForMoreMediaData {
+                input.append(sampleBuffer)
+            }
+        }
+    }
+
+    private func handleAudio(_ sampleBuffer: CMSampleBuffer) {
+        guard isRecording else { return }
+
+        writerQueue.async { [weak self] in
+            guard let self else { return }
+            guard self.sessionStarted,
+                  let writer = self.assetWriter,
+                  let input = self.audioInput,
+                  writer.status == .writing else { return }
+
+            if input.isReadyForMoreMediaData {
+                input.append(sampleBuffer)
+            }
+        }
+    }
+
+    private func updatePreviewOrientation() {
+        guard let connection = previewLayer?.connection else { return }
         
         print(">>> \( UIDevice.current.orientation ), \(AVCaptureDevice.authorizationStatus(for: .video))")
         switch UIDevice.current.orientation {
@@ -41,168 +440,44 @@ class ViewController: UIViewController {
         default:
             connection.videoOrientation = .landscapeRight
         }
-        
+            
         previewLayer.frame = view.bounds
     }
-    
-    @IBAction func flipClicked(_ sender: Any) {
-        flipCamera()
-    }
-    
-    @IBAction func recordClicked(_ sender: UIButton) {
-        if isRecording {
-            stopRecording()
-        } else {
-            startRecording()
-        }
-    }
-    
-    @IBAction func toogleZoomClicked(_ sender: UIButton)  {
-           guard let device = camera(for: currentCameraPosition) else { return }
-           do {
-               try device.lockForConfiguration()
-               if sender.isSelected {
-                   device.videoZoomFactor = 1.0
-               } else {
-                   let zoom: CGFloat = min(2.0, device.activeFormat.videoMaxZoomFactor)
-                   device.videoZoomFactor = zoom
-               }
-               sender.isSelected = !sender.isSelected
-               device.unlockForConfiguration()
-           } catch {
-               print("Zoom error: \(error)")
-           }
-       }
-    
-    func setupCaptureSession() {
-        captureSession = AVCaptureSession()
-        
-        if captureSession.canSetSessionPreset(.hd4K3840x2160) {
-            captureSession.sessionPreset = .hd4K3840x2160
-        } else {
-            captureSession.sessionPreset = .high
-        }
-        
-        guard let camera = camera(for: currentCameraPosition),
-              let input = try? AVCaptureDeviceInput(device: camera),
-              captureSession.canAddInput(input) else {
-            print("Camera setup failed")
-            return
-        }
-        captureSession.addInput(input)
-        
-//        guard let microphone = AVCaptureDevice.default(for: .audio),
-//              let audioInput = try? AVCaptureDeviceInput(device: microphone),
-//              captureSession.canAddInput(audioInput) else {
-//            print("No mic")
-//            return
-//        }
-//        captureSession.addInput(audioInput)
-        
-        
-        previewLayer = AVCaptureVideoPreviewLayer(session: captureSession)
-        previewLayer.videoGravity = .resizeAspectFill
-        previewLayer.frame = videoView.bounds
-        videoView.layer.addSublayer(previewLayer)
-        
-        sessionQueue.async {
-            self.captureSession.startRunning()
-        }
-    }
-    
-    @objc func flipCamera() {
-        sessionQueue.async {
-            self.captureSession.beginConfiguration()
-            
-            guard let currentInput = self.captureSession.inputs.first as? AVCaptureDeviceInput else {
-                self.captureSession.commitConfiguration()
+
+    private func saveVideoToPhotos(url: URL, completion: @escaping (Error?) -> Void) {
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+            guard status == .authorized || status == .limited else {
+                DispatchQueue.main.async {
+                    completion(NSError(
+                        domain: "Photos",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "Photo Library access denied"]
+                    ))
+                }
                 return
             }
-            
-            self.captureSession.removeInput(currentInput)
-            
-            self.currentCameraPosition = (self.currentCameraPosition == .back) ? .front : .back
-            
-            guard let newCamera = self.camera(for: self.currentCameraPosition),
-                  let newInput = try? AVCaptureDeviceInput(device: newCamera),
-                  self.captureSession.canAddInput(newInput) else {
-                
-                self.captureSession.addInput(currentInput)
-                self.captureSession.commitConfiguration()
-                return
-            }
-            
-            self.captureSession.addInput(newInput)
-            self.captureSession.commitConfiguration()
-        }
-    }
-    
-    // Функция для получения камеры в зависимости от позиции
-    func camera(for position: AVCaptureDevice.Position) -> AVCaptureDevice? {
-        let devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera],
-                                                       mediaType: .video,
-                                                       position: .unspecified).devices
-        return devices.first { $0.position == position }
-    }
-    
-    func startRecording() {
-        let recorder = RPScreenRecorder.shared()
-        recorder.isMicrophoneEnabled = true
-        
-        recorder.startRecording { [weak self] error in
-            if let error = error {
-                print("Failed:", error)
-            } else {
-                print("Recording started")
-                self?.isRecording = true
-            }
-        }
-        
-//            recorder.startCapture(handler: { sampleBuffer, type, error in
-//
-//                if let error = error {
-//                    print(error)
-//                    return
-//                }
-//
-//                switch type {
-//                case .audioMic:
-//                    print("MIC BUFFER")
-//                    
-//                case .video:
-//                    print("VIDEO BUFFER")
-//                    
-//                default:
-//                    break
-//                }
-//
-//            }, completionHandler: { error in
-//                print("Started:", error as Any)
-//            })
-    }
-    
-    func stopRecording() {
-        saveVideoIndicatorView.startAnimating()
-        let recorder = RPScreenRecorder.shared()
-        recorder.stopRecording { [weak self] previewController, error in
-            if let error = error {
-                print("Failed to stop recording: \(error)")
-            } else {
-                print("Recording stopped")
-                self?.isRecording = false
-                if let previewController = previewController {
-                    previewController.previewControllerDelegate = self
-                    self?.present(previewController, animated: true, completion: nil)
+
+            PHPhotoLibrary.shared().performChanges({
+                PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+            }) { _, error in
+                DispatchQueue.main.async {
+                    completion(error)
                 }
             }
-            self?.saveVideoIndicatorView.stopAnimating()
         }
     }
 }
 
-// MARK: - RPPreviewViewControllerDelegate
-extension ViewController: RPPreviewViewControllerDelegate {
-    func previewControllerDidFinish(_ previewController: RPPreviewViewController) {
-        dismiss(animated: true, completion: nil)
+extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
+    func captureOutput(_ output: AVCaptureOutput,
+                       didOutput sampleBuffer: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        guard CMSampleBufferIsValid(sampleBuffer) else { return }
+
+        if output === videoDataOutput {
+            handleVideo(sampleBuffer)
+        } else if output === audioDataOutput {
+            handleAudio(sampleBuffer)
+        }
     }
 }

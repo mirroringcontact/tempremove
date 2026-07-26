@@ -85,23 +85,42 @@
                                     <constraint firstAttribute="trailing" secondItem="Xws-df-2ve" secondAttribute="trailing" id="pNg-AI-0oe"/>
                                 </constraints>
                             </view>
+                            <view alpha="0.80000000000000004" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="XOb-HA-0lJ">
+                                <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
+                                <subviews>
+                                    <activityIndicatorView opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" animating="YES" style="medium" translatesAutoresizingMaskIntoConstraints="NO" id="QMV-Lh-pbd">
+                                        <rect key="frame" x="186.66666666666666" y="416" width="20" height="20"/>
+                                        <color key="color" white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                    </activityIndicatorView>
+                                </subviews>
+                                <color key="backgroundColor" white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+                                <constraints>
+                                    <constraint firstItem="QMV-Lh-pbd" firstAttribute="centerY" secondItem="XOb-HA-0lJ" secondAttribute="centerY" id="5NG-ZP-C0t"/>
+                                    <constraint firstItem="QMV-Lh-pbd" firstAttribute="centerX" secondItem="XOb-HA-0lJ" secondAttribute="centerX" id="Qa3-lc-9MA"/>
+                                </constraints>
+                            </view>
                         </subviews>
                         <viewLayoutGuide key="safeArea" id="6Tk-OE-BBY"/>
                         <color key="backgroundColor" systemColor="systemBackgroundColor"/>
                         <constraints>
                             <constraint firstItem="Svb-tG-9ll" firstAttribute="leading" secondItem="6Tk-OE-BBY" secondAttribute="leading" id="2Hg-h8-LPi"/>
                             <constraint firstItem="mCQ-PC-s8E" firstAttribute="leading" secondItem="8bC-Xf-vdC" secondAttribute="leading" id="Gdx-E4-mPM"/>
+                            <constraint firstAttribute="trailing" secondItem="XOb-HA-0lJ" secondAttribute="trailing" id="LWP-jt-6Ul"/>
                             <constraint firstItem="z3M-OG-Cnj" firstAttribute="centerY" secondItem="8bC-Xf-vdC" secondAttribute="centerY" id="Nce-2u-Sjn"/>
+                            <constraint firstAttribute="bottom" secondItem="XOb-HA-0lJ" secondAttribute="bottom" id="OKf-qH-ksa"/>
                             <constraint firstItem="Svb-tG-9ll" firstAttribute="top" secondItem="8bC-Xf-vdC" secondAttribute="top" id="TJf-iH-ziZ"/>
                             <constraint firstItem="Svb-tG-9ll" firstAttribute="bottom" secondItem="8bC-Xf-vdC" secondAttribute="bottom" id="Wy2-NM-7zK"/>
                             <constraint firstAttribute="bottom" secondItem="9Xd-jy-GsW" secondAttribute="bottom" id="cDw-VQ-DMf"/>
                             <constraint firstAttribute="trailing" secondItem="9Xd-jy-GsW" secondAttribute="trailing" id="cjV-tt-MuG"/>
+                            <constraint firstItem="XOb-HA-0lJ" firstAttribute="leading" secondItem="8bC-Xf-vdC" secondAttribute="leading" id="eHy-tn-PxT"/>
                             <constraint firstItem="6Tk-OE-BBY" firstAttribute="trailing" secondItem="Svb-tG-9ll" secondAttribute="trailing" id="ffW-7p-feg"/>
+                            <constraint firstItem="XOb-HA-0lJ" firstAttribute="top" secondItem="8bC-Xf-vdC" secondAttribute="top" id="r2D-aP-fw5"/>
                             <constraint firstItem="z3M-OG-Cnj" firstAttribute="centerX" secondItem="8bC-Xf-vdC" secondAttribute="centerX" id="rdA-kj-qND"/>
                             <constraint firstAttribute="bottom" secondItem="mCQ-PC-s8E" secondAttribute="bottom" id="tiM-Cf-UFf"/>
                         </constraints>
                     </view>
                     <connections>
+                        <outlet property="darkView" destination="XOb-HA-0lJ" id="Yr3-Ti-wbK"/>
                         <outlet property="flipButton" destination="9Xd-jy-GsW" id="Sjn-16-IWy"/>
                         <outlet property="recordButton" destination="Xws-df-2ve" id="Ard-us-zde"/>
                         <outlet property="saveVideoIndicatorView" destination="GZd-Bu-7hK" id="2EJ-V8-Qj9"/>
