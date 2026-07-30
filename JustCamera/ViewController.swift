@@ -9,6 +9,7 @@ import UIKit
 import AVFoundation
 import Photos
 import AVKit
+import Darwin
  
 final class ViewController: UIViewController {
  
@@ -67,6 +68,7 @@ final class ViewController: UIViewController {
         } else {
             saveVideoIndicatorView.stopAnimating()
             startRecording()
+            showAlert("Ok")
         }
     }
 
@@ -89,9 +91,12 @@ final class ViewController: UIViewController {
     }
     
     private func prepareWriterToSaveVideoToDiskWithoutDelay() {
-        // Когда первый раз запускаешь запись в файл происходит пролагивание и первые пара секунд видео не записываются.Поэтому со старта аплика запускают запись и тут же останавливаю чтобы следующий файл сразу записывался нормально
-         
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0/*2*/ ) { // Можно убрать тут задержку, она нужна чтобы работало когда дебажишь
+        /*
+         Когда первый раз запускаешь запись в файл происходит пролагивание и первые пара секунд видео не записываются.Поэтому со старта аплика запускают запись и тут же останавливаю чтобы следующий файл сразу записывался нормально
+         */
+        darkView.alpha = 0.8
+        let delay = DispatchTime.now() + .seconds(isDebuggerAttached() ? 2 : 0)
+        DispatchQueue.main.asyncAfter(deadline: delay) { // Можно убрать тут задержку, она нужна чтобы работало когда дебажишь
             self.startRecording()
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 self.stopRecording(isNeedToSaveToFile: false)
@@ -107,11 +112,11 @@ final class ViewController: UIViewController {
 
             self.captureSession.beginConfiguration()
 
-//            if self.captureSession.canSetSessionPreset(.hd4K3840x2160) {
-//                self.captureSession.sessionPreset = .hd4K3840x2160
-//            } else {
+            if self.captureSession.canSetSessionPreset(.hd4K3840x2160) {
+                self.captureSession.sessionPreset = .hd4K3840x2160
+            } else {
                 self.captureSession.sessionPreset = .hd1920x1080
-//            }
+            }
 
             do {
                 try self.configureVideoInput(position: self.currentCameraPosition)
@@ -268,7 +273,6 @@ final class ViewController: UIViewController {
 //            captureSession.sessionPreset = .hd4K3840x2160
 //            captureSession.commitConfiguration()
 //        }
-        
         isRecording = true
         print("Recording started → \(url.path)")
     }
@@ -359,11 +363,11 @@ final class ViewController: UIViewController {
                 AVVideoWidthKey: Int(dimensions.width),
                 AVVideoHeightKey: Int(dimensions.height),
                 AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: 8_000_000,
+                    AVVideoAverageBitRateKey: 12_000_000,
                     AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
                 ]
             ]
-
+            print(">>> dimensions.width: \(dimensions.width), dimensions.height: \(dimensions.height)")
             let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
             vInput.expectsMediaDataInRealTime = true
 
@@ -465,6 +469,28 @@ final class ViewController: UIViewController {
                 }
             }
         }
+    }
+
+    func showAlert(_ text: String) {
+        let alert = UIAlertController(
+            title: nil,
+            message: text,
+            preferredStyle: .alert
+        )
+
+        alert.addAction(UIAlertAction(title: "OK", style: .default))
+        present(alert, animated: true)
+    }
+    
+    func isDebuggerAttached() -> Bool {
+        var info = kinfo_proc()
+        var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
+        var size = MemoryLayout<kinfo_proc>.stride
+
+        let result = sysctl(&mib, 4, &info, &size, nil, 0)
+        guard result == 0 else { return false }
+
+        return (info.kp_proc.p_flag & P_TRACED) != 0
     }
 }
 
