@@ -294,7 +294,7 @@
 				INFOPLIST_FILE = JustCamera/Info.plist;
 				INFOPLIST_KEY_NSCameraUsageDescription = "true!";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "True!";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save recorded videos to the photo library.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Hi ";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UIMainStoryboardFile = Main;
@@ -330,7 +330,7 @@
 				INFOPLIST_FILE = JustCamera/Info.plist;
 				INFOPLIST_KEY_NSCameraUsageDescription = "true!";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "True!";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save recorded videos to the photo library.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Hi ";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UIMainStoryboardFile = Main;

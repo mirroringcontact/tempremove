@@ -26,9 +26,6 @@ final class ViewController: UIViewController {
 
     private var captureSession: AVCaptureSession!
     private var previewLayer: AVCaptureVideoPreviewLayer!
-    private var previewRotationCoordinator: AVCaptureDevice.RotationCoordinator?
-
-    private var previewRotationObservation: NSKeyValueObservation?
 
     private var videoDataOutput: AVCaptureVideoDataOutput!
     private var audioDataOutput: AVCaptureAudioDataOutput!
@@ -508,23 +505,20 @@ final class ViewController: UIViewController {
         }
     }
 
-    func updatePreviewOrientation() {
-        guard let connection = previewLayer?.connection,
-              let cameraInput = connection.inputPorts.first(where: { $0.mediaType == .video })?.input as? AVCaptureDeviceInput else { return }
+    private func updatePreviewOrientation() {
+        guard let connection = previewLayer?.connection else { return }
 
-        if previewRotationCoordinator?.device !== cameraInput.device {
-            let coordinator = AVCaptureDevice.RotationCoordinator(device: cameraInput.device, previewLayer: previewLayer)
-            previewRotationCoordinator = coordinator
-            // The mirrored TV canvas stays horizontal as the phone rotates.
-            previewRotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) { [weak self] _, _ in
-                self?.updatePreviewOrientation()
-            }
+        print(">>> \( UIDevice.current.orientation ), \(AVCaptureDevice.authorizationStatus(for: .video))")
+        switch UIDevice.current.orientation {
+        case .landscapeLeft:
+            connection.videoOrientation = .landscapeRight
+        case .landscapeRight:
+            connection.videoOrientation = .landscapeRight
+        default:
+            connection.videoOrientation = .landscapeRight
         }
 
-        guard let angle = previewRotationCoordinator?.videoRotationAngleForHorizonLevelCapture,
-              connection.videoRotationAngle != angle,
-              connection.isVideoRotationAngleSupported(angle) else { return }
-        connection.videoRotationAngle = angle
+        previewLayer.frame = view.bounds
     }
 
     private func saveVideoToPhotos(url: URL, completion: @escaping (Error?) -> Void) {
