@@ -7,6 +7,7 @@
 
 import UIKit
 import AVFoundation
+import CoreImage
 import Photos
 import AVKit
 import Darwin
@@ -42,6 +43,7 @@ final class ViewController: UIViewController {
     private var currentAudioInput: AVCaptureDeviceInput?
 
     private var currentCameraPosition: AVCaptureDevice.Position = .back
+    private var isCameraSwitchPending = false
     private var isRecording = false
 
     private var assetWriter: AVAssetWriter?
@@ -51,7 +53,10 @@ final class ViewController: UIViewController {
 
     private var sessionStarted = false
     private var startTime: CMTime = .zero
-    private var currentVideoDimensions: CMVideoDimensions?
+    private let recordingContext = CIContext(options: [.cacheIntermediates: false])
+    private var recordingAdaptor: AVAssetWriterInputPixelBufferAdaptor?
+    // Read and written on videoOutputQueue so each frame gets its own angle.
+    private var recordingRotation: CGFloat = 0
     private var currentZoom: ZoomLevel = .defaultZoom
 
     override func viewDidLoad() {
@@ -88,6 +93,8 @@ final class ViewController: UIViewController {
     }
 
     @IBAction func flipClicked(_ sender: Any) {
+        isCameraSwitchPending.toggle()
+        guard !isCameraSwitchPending else { return }
         flipCamera()
     }
 
@@ -163,7 +170,7 @@ final class ViewController: UIViewController {
         let session = AVAudioSession.sharedInstance()
 
         guard let bluetoothInput = session.availableInputs?.first(where: isAirPodsPort) else {
-            print("Bluetooth input is not available. Current route: \(session.currentRoute)")
+//            print("Bluetooth input is not available. Current route: \(session.currentRoute)")
             return
         }
 
@@ -207,9 +214,9 @@ final class ViewController: UIViewController {
             self.captureSession.beginConfiguration()
 
 //            if self.captureSession.canSetSessionPreset(.hd4K3840x2160) {
-//                self.captureSession.sessionPreset = .hd4K3840x2160
+                self.captureSession.sessionPreset = .hd4K3840x2160
 //            } else {
-                self.captureSession.sessionPreset = .hd1920x1080
+//                self.captureSession.sessionPreset = .hd1920x1080
 //            }
 
             do {
@@ -359,7 +366,7 @@ final class ViewController: UIViewController {
         audioInput = nil
         sessionStarted = false
         startTime = .zero
-        currentVideoDimensions = nil
+        recordingAdaptor = nil
 
 //        if let connection = videoDataOutput.connection(with: .video) {
 //            if connection.isVideoStabilizationSupported {
@@ -441,12 +448,13 @@ final class ViewController: UIViewController {
 
             let format = CMSampleBufferGetFormatDescription(videoBuffer)!
             let dimensions = CMVideoFormatDescriptionGetDimensions(format)
-            currentVideoDimensions = dimensions
+            let width = Int(max(dimensions.width, dimensions.height))
+            let height = Int(min(dimensions.width, dimensions.height))
 
             let videoSettings: [String: Any] = [
                 AVVideoCodecKey: AVVideoCodecType.h264,
-                AVVideoWidthKey: Int(dimensions.width),
-                AVVideoHeightKey: Int(dimensions.height),
+                AVVideoWidthKey: width,
+                AVVideoHeightKey: height,
                 AVVideoCompressionPropertiesKey: [
                     AVVideoAverageBitRateKey: 12_000_000,
                     AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
@@ -455,6 +463,12 @@ final class ViewController: UIViewController {
             print(">>> dimensions.width: \(dimensions.width), dimensions.height: \(dimensions.height)")
             let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
             vInput.expectsMediaDataInRealTime = true
+            let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vInput, sourcePixelBufferAttributes: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: width,
+                kCVPixelBufferHeightKey as String: height,
+                kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
+            ])
 
             let audioSettings: [String: Any] = [
                 AVFormatIDKey: kAudioFormatMPEG4AAC,
@@ -470,6 +484,7 @@ final class ViewController: UIViewController {
             if writer.canAdd(aInput) { writer.add(aInput) }
 
             assetWriter = writer
+            recordingAdaptor = adaptor
             videoInput = vInput
             audioInput = aInput
         } catch {
@@ -479,12 +494,9 @@ final class ViewController: UIViewController {
 
     private func handleVideo(_ sampleBuffer: CMSampleBuffer) {
         guard isRecording else { return }
-        if assetWriter == nil {
+        let radians = -recordingRotation * .pi / 180 // Core Image uses a bottom-left origin.
+        writerQueue.sync {
             setupWriterIfNeeded(with: sampleBuffer)
-        }
-        
-        writerQueue.async { [weak self] in
-            guard let self else { return }
             guard let writer = self.assetWriter,
                   let input = self.videoInput else { return }
 
@@ -495,8 +507,26 @@ final class ViewController: UIViewController {
                 self.sessionStarted = true
             }
             guard writer.status == .writing else { return }
-            if input.isReadyForMoreMediaData {
-                input.append(sampleBuffer)
+            guard input.isReadyForMoreMediaData,
+                  let source = CMSampleBufferGetImageBuffer(sampleBuffer),
+                  let adaptor = recordingAdaptor,
+                  let pool = adaptor.pixelBufferPool else { return }
+            var destination: CVPixelBuffer?
+            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &destination) == kCVReturnSuccess,
+                  let destination else { return }
+            let target = CGSize(width: CVPixelBufferGetWidth(destination), height: CVPixelBufferGetHeight(destination))
+            let image = CIImage(cvPixelBuffer: source)
+            let rotation = CGAffineTransform(rotationAngle: radians)
+            let required = CGRect(origin: .zero, size: target).applying(rotation.inverted()).size
+            let scale = max(required.width / image.extent.width, required.height / image.extent.height)
+            let transform = CGAffineTransform(translationX: target.width / 2, y: target.height / 2)
+                .rotated(by: radians)
+                .scaledBy(x: scale, y: scale)
+                .translatedBy(x: -image.extent.midX, y: -image.extent.midY)
+            let frame = image.transformed(by: transform).cropped(to: CGRect(origin: .zero, size: target))
+            recordingContext.render(frame, to: destination)
+            if !adaptor.append(destination, withPresentationTime: CMSampleBufferGetPresentationTimeStamp(sampleBuffer)) {
+                print("Recording frame append failed: \(String(describing: writer.error))")
             }
         }
     }
@@ -548,9 +578,11 @@ final class ViewController: UIViewController {
 
         guard let coordinator = previewRotationCoordinator else { return }
         applyRotation(coordinator.videoRotationAngleForHorizonLevelPreview, to: connection)
-        if let surface = tvSurface, let output = videoDataOutput.connection(with: .video) {
+        if let output = videoDataOutput.connection(with: .video) {
             let remainingRotation = coordinator.videoRotationAngleForHorizonLevelCapture - output.videoRotationAngle
-            surface.rotationDegrees = output.isVideoMirrored ? -remainingRotation : remainingRotation
+            let degrees = output.isVideoMirrored ? -remainingRotation : remainingRotation
+            tvSurface?.rotationDegrees = degrees
+            videoOutputQueue.async { self.recordingRotation = degrees }
         }
     }
 
