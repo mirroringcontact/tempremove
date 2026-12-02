@@ -6,6 +6,7 @@
 //
 
 import UIKit
+import AVFoundation
 
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
@@ -50,3 +51,54 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 }
 
+final class CameraDisplayDelegate: UIResponder, UIWindowSceneDelegate {
+    var window: UIWindow?
+
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        guard let scene = scene as? UIWindowScene,
+              let camera = (UIApplication.shared.delegate as? AppDelegate)?.cameraController else { return }
+
+        let controller = UIViewController()
+        let surface = CameraDisplayView()
+        controller.view = surface
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = controller
+        self.window = window
+        camera.connectTVPreview(surface)
+        window.isHidden = false
+    }
+
+    func sceneDidDisconnect(_ scene: UIScene) {
+        window = nil
+    }
+}
+
+final class CameraDisplayView: UIView {
+    let displayLayer = AVSampleBufferDisplayLayer()
+    var rotationDegrees: CGFloat = 0 {
+        didSet {
+            if oldValue != rotationDegrees { setNeedsLayout() }
+        }
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        clipsToBounds = true
+        displayLayer.videoGravity = .resizeAspectFill
+        layer.addSublayer(displayLayer)
+    }
+
+    required init?(coder: NSCoder) { fatalError("CameraDisplayView is created programmatically") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let radians = rotationDegrees * .pi / 180
+        let size = bounds.applying(CGAffineTransform(rotationAngle: -radians)).standardized.size
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        displayLayer.bounds = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+        displayLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        displayLayer.setAffineTransform(CGAffineTransform(rotationAngle: radians))
+        CATransaction.commit()
+    }
+}

@@ -26,6 +26,14 @@ final class ViewController: UIViewController {
 
     private var captureSession: AVCaptureSession!
     private var previewLayer: AVCaptureVideoPreviewLayer!
+    private var previewRotationCoordinator: AVCaptureDevice.RotationCoordinator?
+    private var previewRotationObservation: NSKeyValueObservation?
+
+    private var tvRotationObservation: NSKeyValueObservation?
+    private var displayRegistration: UISceneAccessoryRegistration?
+    private weak var tvSurface: CameraDisplayView?
+    // Accessed only on videoOutputQueue.
+    private weak var tvRenderer: AVSampleBufferVideoRenderer?
 
     private var videoDataOutput: AVCaptureVideoDataOutput!
     private var audioDataOutput: AVCaptureAudioDataOutput!
@@ -48,7 +56,6 @@ final class ViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        setupAudioSession()
         setupRemoteControlEvents()
         setupCaptureSession()
         prepareWriterToSaveVideoToDiskWithoutDelay()
@@ -147,7 +154,9 @@ final class ViewController: UIViewController {
 
     @objc
     private func audioRouteChanged() {
-        useBluetoothInputIfAvailable()
+        sessionQueue.async { [weak self] in
+            self?.useBluetoothInputIfAvailable()
+        }
     }
 
     private func useBluetoothInputIfAvailable() {
@@ -194,6 +203,7 @@ final class ViewController: UIViewController {
         sessionQueue.async { [weak self] in
             guard let self else { return }
 
+            self.setupAudioSession()
             self.captureSession.beginConfiguration()
 
 //            if self.captureSession.canSetSessionPreset(.hd4K3840x2160) {
@@ -215,10 +225,12 @@ final class ViewController: UIViewController {
 
             DispatchQueue.main.async {
                 self.previewLayer = AVCaptureVideoPreviewLayer(session: self.captureSession)
+                self.previewLayer.backgroundColor = UIColor.black.cgColor
                 self.previewLayer.videoGravity = .resizeAspectFill
                 self.previewLayer.frame = self.videoView.bounds
                 self.videoView.layer.addSublayer(self.previewLayer)
                 self.updatePreviewOrientation()
+                self.registerTVPreview()
             }
 
             self.captureSession.startRunning()
@@ -505,20 +517,47 @@ final class ViewController: UIViewController {
         }
     }
 
-    private func updatePreviewOrientation() {
-        guard let connection = previewLayer?.connection else { return }
+    private func registerTVPreview() {
+        (UIApplication.shared.delegate as? AppDelegate)?.cameraController = self
+        let config = UISceneConfiguration()
+        config.delegateClass = CameraDisplayDelegate.self
+        displayRegistration = registerSceneAccessory(.externalNonInteractive(sceneConfiguration: config))
+    }
 
-        print(">>> \( UIDevice.current.orientation ), \(AVCaptureDevice.authorizationStatus(for: .video))")
-        switch UIDevice.current.orientation {
-        case .landscapeLeft:
-            connection.videoOrientation = .landscapeRight
-        case .landscapeRight:
-            connection.videoOrientation = .landscapeRight
-        default:
-            connection.videoOrientation = .landscapeRight
+    func connectTVPreview(_ surface: CameraDisplayView) {
+        tvSurface = surface
+        let renderer = surface.displayLayer.sampleBufferRenderer
+        videoOutputQueue.async { self.tvRenderer = renderer }
+        updatePreviewOrientation()
+    }
+
+    private func updatePreviewOrientation() {
+        guard let connection = previewLayer?.connection,
+              let cameraInput = connection.inputPorts.first(where: { $0.mediaType == .video })?.input as? AVCaptureDeviceInput else { return }
+
+        if previewRotationCoordinator?.device !== cameraInput.device {
+            let coordinator = AVCaptureDevice.RotationCoordinator(device: cameraInput.device, previewLayer: previewLayer)
+            previewRotationCoordinator = coordinator
+            previewRotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] _, _ in
+                self?.updatePreviewOrientation()
+            }
+            tvRotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) { [weak self] _, _ in
+                self?.updatePreviewOrientation()
+            }
         }
 
-        previewLayer.frame = view.bounds
+        guard let coordinator = previewRotationCoordinator else { return }
+        applyRotation(coordinator.videoRotationAngleForHorizonLevelPreview, to: connection)
+        if let surface = tvSurface, let output = videoDataOutput.connection(with: .video) {
+            let remainingRotation = coordinator.videoRotationAngleForHorizonLevelCapture - output.videoRotationAngle
+            surface.rotationDegrees = output.isVideoMirrored ? -remainingRotation : remainingRotation
+        }
+    }
+
+    private func applyRotation(_ angle: CGFloat, to connection: AVCaptureConnection) {
+        guard connection.videoRotationAngle != angle,
+              connection.isVideoRotationAngleSupported(angle) else { return }
+        connection.videoRotationAngle = angle
     }
 
     private func saveVideoToPhotos(url: URL, completion: @escaping (Error?) -> Void) {
@@ -585,6 +624,10 @@ extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
 
         if output === videoDataOutput {
+            if let renderer = tvRenderer {
+                if renderer.requiresFlushToResumeDecoding { renderer.flush() }
+                if renderer.isReadyForMoreMediaData { renderer.enqueue(sampleBuffer) }
+            }
             handleVideo(sampleBuffer)
         } else if output === audioDataOutput {
             handleAudio(sampleBuffer)
