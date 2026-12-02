@@ -50,7 +50,7 @@
                                     <action selector="toogleZoomClicked:" destination="BYZ-38-t0r" eventType="touchUpInside" id="co2-ew-Ppf"/>
                                 </connections>
                             </button>
-                            <view contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="mCQ-PC-s8E">
+                            <view alpha="0.5" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="mCQ-PC-s8E">
                                 <rect key="frame" x="0.0" y="684" width="168" height="168"/>
                                 <subviews>
                                     <button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" buttonType="system" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="Xws-df-2ve">
@@ -70,6 +70,7 @@
                                     </button>
                                     <activityIndicatorView hidden="YES" opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" hidesWhenStopped="YES" style="medium" translatesAutoresizingMaskIntoConstraints="NO" id="GZd-Bu-7hK">
                                         <rect key="frame" x="74" y="74" width="20" height="20"/>
+                                        <color key="backgroundColor" systemColor="systemGreenColor"/>
                                     </activityIndicatorView>
                                 </subviews>
                                 <color key="backgroundColor" white="0.0" alpha="0.0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
@@ -86,17 +87,7 @@
                             </view>
                             <view alpha="0.0" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="XOb-HA-0lJ">
                                 <rect key="frame" x="0.0" y="0.0" width="393" height="852"/>
-                                <subviews>
-                                    <activityIndicatorView opaque="NO" contentMode="scaleToFill" horizontalHuggingPriority="750" verticalHuggingPriority="750" animating="YES" style="medium" translatesAutoresizingMaskIntoConstraints="NO" id="QMV-Lh-pbd">
-                                        <rect key="frame" x="186.66666666666666" y="416" width="20" height="20"/>
-                                        <color key="color" white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
-                                    </activityIndicatorView>
-                                </subviews>
                                 <color key="backgroundColor" white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
-                                <constraints>
-                                    <constraint firstItem="QMV-Lh-pbd" firstAttribute="centerY" secondItem="XOb-HA-0lJ" secondAttribute="centerY" id="5NG-ZP-C0t"/>
-                                    <constraint firstItem="QMV-Lh-pbd" firstAttribute="centerX" secondItem="XOb-HA-0lJ" secondAttribute="centerX" id="Qa3-lc-9MA"/>
-                                </constraints>
                             </view>
                         </subviews>
                         <viewLayoutGuide key="safeArea" id="6Tk-OE-BBY"/>
@@ -121,8 +112,8 @@
                     <connections>
                         <outlet property="darkView" destination="XOb-HA-0lJ" id="Yr3-Ti-wbK"/>
                         <outlet property="flipButton" destination="9Xd-jy-GsW" id="Sjn-16-IWy"/>
+                        <outlet property="leftBottomView" destination="mCQ-PC-s8E" id="QCC-hH-k7a"/>
                         <outlet property="recordButton" destination="Xws-df-2ve" id="Ard-us-zde"/>
-                        <outlet property="saveVideoIndicatorView" destination="GZd-Bu-7hK" id="2EJ-V8-Qj9"/>
                         <outlet property="videoView" destination="Svb-tG-9ll" id="ktW-9j-wM7"/>
                     </connections>
                 </viewController>
@@ -134,6 +125,9 @@
     <resources>
         <systemColor name="systemBackgroundColor">
             <color white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
+        </systemColor>
+        <systemColor name="systemGreenColor">
+            <color red="0.20392156859999999" green="0.78039215689999997" blue="0.34901960780000002" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
         </systemColor>
     </resources>
 </document>

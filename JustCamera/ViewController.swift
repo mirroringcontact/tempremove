@@ -15,10 +15,10 @@ final class ViewController: UIViewController {
  
     @IBOutlet weak var darkView: UIView!
     @IBOutlet weak var videoView: UIView!
+    @IBOutlet weak var leftBottomView: UIView!
     @IBOutlet weak var flipButton: UIButton!
     @IBOutlet weak var recordButton: UIButton!
-    @IBOutlet weak var saveVideoIndicatorView: UIActivityIndicatorView!
-
+    
     private let sessionQueue = DispatchQueue(label: "camera.session.queue")
     private let videoOutputQueue = DispatchQueue(label: "camera.video.output.queue")
     private let audioOutputQueue = DispatchQueue(label: "camera.audio.output.queue")
@@ -26,6 +26,9 @@ final class ViewController: UIViewController {
 
     private var captureSession: AVCaptureSession!
     private var previewLayer: AVCaptureVideoPreviewLayer!
+    private var previewRotationCoordinator: AVCaptureDevice.RotationCoordinator?
+
+    private var previewRotationObservation: NSKeyValueObservation?
 
     private var videoDataOutput: AVCaptureVideoDataOutput!
     private var audioDataOutput: AVCaptureAudioDataOutput!
@@ -44,9 +47,12 @@ final class ViewController: UIViewController {
     private var sessionStarted = false
     private var startTime: CMTime = .zero
     private var currentVideoDimensions: CMVideoDimensions?
+    private var currentZoom: ZoomLevel = .defaultZoom
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        setupAudioSession()
+        setupRemoteControlEvents()
         setupCaptureSession()
         prepareWriterToSaveVideoToDiskWithoutDelay()
     }
@@ -57,42 +63,123 @@ final class ViewController: UIViewController {
         previewLayer?.frame = videoView.bounds
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        becomeFirstResponder()
+    }
+
+    override var canBecomeFirstResponder: Bool {
+        true
+    }
+
+    override func remoteControlReceived(with event: UIEvent?) {
+        guard event?.type == .remoteControl else { return }
+
+        switch event?.subtype {
+        case .remoteControlPlay, .remoteControlPause, .remoteControlTogglePlayPause:
+            toggleRecording(isNeedToSaveToFile: true)
+        default:
+            break
+        }
+    }
+
     @IBAction func flipClicked(_ sender: Any) {
         flipCamera()
     }
 
     @IBAction func recordClicked(_ sender: UIButton) {
+        toggleRecording(isNeedToSaveToFile: true)
+    }
+
+    private func toggleRecording(isNeedToSaveToFile: Bool) {
         if isRecording {
-            saveVideoIndicatorView.startAnimating()
-            stopRecording(isNeedToSaveToFile: true)
+            stopRecording(isNeedToSaveToFile: isNeedToSaveToFile)
         } else {
-            saveVideoIndicatorView.stopAnimating()
             startRecording()
-            showAlert("Ok")
+            showAlert("yes")
         }
     }
 
     @IBAction func toogleZoomClicked(_ sender: UIButton) {
         guard let device = currentVideoInput?.device else { return }
 
+        let nextZoom = currentZoom.next
+        let zoom = min(nextZoom.rawValue, device.activeFormat.videoMaxZoomFactor)
         do {
             try device.lockForConfiguration()
-            if sender.isSelected {
-                device.videoZoomFactor = 1.0
-            } else {
-                let zoom = min(2.0, device.activeFormat.videoMaxZoomFactor)
-                device.videoZoomFactor = zoom
-            }
-            sender.isSelected.toggle()
+            device.videoZoomFactor = zoom
             device.unlockForConfiguration()
+
+            currentZoom = nextZoom
         } catch {
             print("Zoom error: \(error)")
         }
     }
-    
+
+    private func setupAudioSession() {
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .videoRecording, options: [.allowBluetoothHFP, .allowBluetoothA2DP])
+            try session.setActive(true)
+            useBluetoothInputIfAvailable()
+            observeAudioRouteChanges()
+        } catch {
+            print("Audio session setup error: \(error)")
+        }
+    }
+
+    private func setupRemoteControlEvents() {
+        UIApplication.shared.beginReceivingRemoteControlEvents()
+    }
+
+    private func observeAudioRouteChanges() {
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(audioRouteChanged),
+            name: AVAudioSession.routeChangeNotification,
+            object: nil
+        )
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(audioRouteChanged),
+            name: AVAudioSession.availableInputsChangeNotification,
+            object: nil
+        )
+    }
+
+    @objc
+    private func audioRouteChanged() {
+        useBluetoothInputIfAvailable()
+    }
+
+    private func useBluetoothInputIfAvailable() {
+        let session = AVAudioSession.sharedInstance()
+
+        guard let bluetoothInput = session.availableInputs?.first(where: isAirPodsPort) else {
+            print("Bluetooth input is not available. Current route: \(session.currentRoute)")
+            return
+        }
+
+        do {
+            try session.setPreferredInput(bluetoothInput)
+            print("Using Bluetooth input: \(bluetoothInput)")
+        } catch {
+            print("Preferred Bluetooth input error: \(error)")
+        }
+    }
+
+    private func isAirPodsPort(_ port: AVAudioSessionPortDescription) -> Bool {
+        port.portName.localizedCaseInsensitiveContains("AirPods") ||
+        port.portType == .bluetoothA2DP ||
+        port.portType == .bluetoothHFP ||
+        port.portType == .bluetoothLE
+    }
+
     private func prepareWriterToSaveVideoToDiskWithoutDelay() {
         /*
-         Когда первый раз запускаешь запись в файл происходит пролагивание и первые пара секунд видео не записываются.Поэтому со старта аплика запускают запись и тут же останавливаю чтобы следующий файл сразу записывался нормально
+         Когда первый раз запускаешь запись в файл происходит пролагивание и первые пара секунд видео не записываются.
+         Поэтому со старта аплика запускают запись и тут же останавливаю чтобы следующий файл сразу записывался нормально
          */
         darkView.alpha = 0.8
         let delay = DispatchTime.now() + .seconds(isDebuggerAttached() ? 2 : 0)
@@ -112,11 +199,11 @@ final class ViewController: UIViewController {
 
             self.captureSession.beginConfiguration()
 
-            if self.captureSession.canSetSessionPreset(.hd4K3840x2160) {
-                self.captureSession.sessionPreset = .hd4K3840x2160
-            } else {
+//            if self.captureSession.canSetSessionPreset(.hd4K3840x2160) {
+//                self.captureSession.sessionPreset = .hd4K3840x2160
+//            } else {
                 self.captureSession.sessionPreset = .hd1920x1080
-            }
+//            }
 
             do {
                 try self.configureVideoInput(position: self.currentCameraPosition)
@@ -292,12 +379,7 @@ final class ViewController: UIViewController {
         writerQueue.async { [weak self] in
             guard let self else { return }
 
-            guard let writer = self.assetWriter else {
-                DispatchQueue.main.async {
-                    self.saveVideoIndicatorView.stopAnimating()
-                }
-                return
-            }
+            guard let writer = self.assetWriter else { return }
 
             self.videoInput?.markAsFinished()
             self.audioInput?.markAsFinished()
@@ -308,17 +390,15 @@ final class ViewController: UIViewController {
                 DispatchQueue.main.async {
                     if isNeedToSaveToFile {
                         self.saveVideoToPhotos(url: url) { error in
-                            self.saveVideoIndicatorView.stopAnimating()
                             if let error {
                                 print("Save error: \(error)")
                             } else {
                                 print("Saved to Photos")
                             }
-                            
+                            self.showAlert("no")
                         }
                     } else {
                         self.darkView.alpha = 0
-                        self.saveVideoIndicatorView.stopAnimating()
                     }
 //                    self.presentRecordedVideoPlayer(url: url)
                 }
@@ -333,14 +413,10 @@ final class ViewController: UIViewController {
         playerVC.allowsPictureInPicturePlayback = true
         playerVC.canStartPictureInPictureAutomaticallyFromInline = true
 
-        if #available(iOS 15.0, *) {
-            playerVC.modalPresentationStyle = .pageSheet
-            if let sheet = playerVC.sheetPresentationController {
-                sheet.detents = [.medium()]
-                sheet.prefersGrabberVisible = true
-            }
-        } else {
-            playerVC.modalPresentationStyle = .formSheet
+        playerVC.modalPresentationStyle = .pageSheet
+        if let sheet = playerVC.sheetPresentationController {
+            sheet.detents = [.medium()]
+            sheet.prefersGrabberVisible = true
         }
 
         present(playerVC, animated: true) {
@@ -432,20 +508,23 @@ final class ViewController: UIViewController {
         }
     }
 
-    private func updatePreviewOrientation() {
-        guard let connection = previewLayer?.connection else { return }
-        
-        print(">>> \( UIDevice.current.orientation ), \(AVCaptureDevice.authorizationStatus(for: .video))")
-        switch UIDevice.current.orientation {
-        case .landscapeLeft:
-            connection.videoOrientation = .landscapeRight
-        case .landscapeRight:
-            connection.videoOrientation = .landscapeRight
-        default:
-            connection.videoOrientation = .landscapeRight
+    func updatePreviewOrientation() {
+        guard let connection = previewLayer?.connection,
+              let cameraInput = connection.inputPorts.first(where: { $0.mediaType == .video })?.input as? AVCaptureDeviceInput else { return }
+
+        if previewRotationCoordinator?.device !== cameraInput.device {
+            let coordinator = AVCaptureDevice.RotationCoordinator(device: cameraInput.device, previewLayer: previewLayer)
+            previewRotationCoordinator = coordinator
+            // The mirrored TV canvas stays horizontal as the phone rotates.
+            previewRotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelCapture, options: [.new]) { [weak self] _, _ in
+                self?.updatePreviewOrientation()
+            }
         }
-            
-        previewLayer.frame = view.bounds
+
+        guard let angle = previewRotationCoordinator?.videoRotationAngleForHorizonLevelCapture,
+              connection.videoRotationAngle != angle,
+              connection.isVideoRotationAngleSupported(angle) else { return }
+        connection.videoRotationAngle = angle
     }
 
     private func saveVideoToPhotos(url: URL, completion: @escaping (Error?) -> Void) {
@@ -462,7 +541,8 @@ final class ViewController: UIViewController {
             }
 
             PHPhotoLibrary.shared().performChanges({
-                PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                let request = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+                request?.isHidden = true
             }) { _, error in
                 DispatchQueue.main.async {
                     completion(error)
@@ -470,16 +550,26 @@ final class ViewController: UIViewController {
             }
         }
     }
-
+     
     func showAlert(_ text: String) {
-        let alert = UIAlertController(
-            title: nil,
-            message: text,
-            preferredStyle: .alert
-        )
-
-        alert.addAction(UIAlertAction(title: "OK", style: .default))
-        present(alert, animated: true)
+        switch text {
+        case "yes":
+            leftBottomView.backgroundColor = .green
+        case "no":
+            leftBottomView.backgroundColor = .red
+        default: return
+        }
+        UIView.animate(withDuration: 0.5, delay: 0, options: .curveEaseInOut, animations: {
+            self.leftBottomView.backgroundColor = .clear
+        })
+//        let alert = UIAlertController(
+//            title: nil,
+//            message: text,
+//            preferredStyle: .alert
+//        )
+//
+//        alert.addAction(UIAlertAction(title: "OK", style: .default))
+//        present(alert, animated: true)
     }
     
     func isDebuggerAttached() -> Bool {
@@ -504,6 +594,23 @@ extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
             handleVideo(sampleBuffer)
         } else if output === audioDataOutput {
             handleAudio(sampleBuffer)
+        }
+    }
+}
+
+private enum ZoomLevel: CGFloat {
+    case defaultZoom = 1.0
+    case medium = 2.0
+    case max = 4.0
+
+    var next: ZoomLevel {
+        switch self {
+        case .defaultZoom:
+            return .medium
+        case .medium:
+            return .max
+        case .max:
+            return .defaultZoom
         }
     }
 }
