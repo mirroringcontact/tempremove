@@ -8,16 +8,17 @@
 import UIKit
 import AVFoundation
 import CoreImage
-import Photos
 import AVKit
 import Darwin
  
-final class ViewController: UIViewController {
+final class ViewController: UIViewController, UIGestureRecognizerDelegate {
  
     @IBOutlet weak var darkView: UIView!
     @IBOutlet weak var videoView: UIView!
     @IBOutlet weak var leftBottomView: UIView!
+    @IBOutlet weak var rightTopView: UIView!
     @IBOutlet weak var flipButton: UIButton!
+    @IBOutlet weak var libraryButton: UIButton!
     @IBOutlet weak var recordButton: UIButton!
     
     private let sessionQueue = DispatchQueue(label: "camera.session.queue")
@@ -45,8 +46,8 @@ final class ViewController: UIViewController {
     private var currentAudioInput: AVCaptureDeviceInput?
 
     private var currentCameraPosition: AVCaptureDevice.Position = .back
-    private var isCameraSwitchPending = false
     private var isRecording = false
+    private var isWarmingUp = true
 
     private var assetWriter: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
@@ -63,9 +64,19 @@ final class ViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        let libraryHold = UILongPressGestureRecognizer(target: self, action: #selector(openLibraryClicked(_:)))
+        libraryHold.minimumPressDuration = 1
+        libraryHold.delegate = self
+        libraryHold.delaysTouchesBegan = false
+        libraryButton.addGestureRecognizer(libraryHold)
+        let cameraHold = UILongPressGestureRecognizer(target: self, action: #selector(flipClicked(_:)))
+        cameraHold.minimumPressDuration = 1
+        cameraHold.delegate = self
+        cameraHold.delaysTouchesBegan = false
+        flipButton.addGestureRecognizer(cameraHold)
         setupRemoteControlEvents()
         setupCaptureSession()
-        prepareWriterToSaveVideoToDiskWithoutDelay()
+        self.prepareWriterToSaveVideoToDiskWithoutDelay()
     }
 
     override func viewDidLayoutSubviews() {
@@ -77,6 +88,7 @@ final class ViewController: UIViewController {
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()
+        resumeCaptureSession()
     }
 
     override var canBecomeFirstResponder: Bool {
@@ -94,18 +106,33 @@ final class ViewController: UIViewController {
         }
     }
 
-    @IBAction func flipClicked(_ sender: Any) {
-        isCameraSwitchPending.toggle()
-        guard !isCameraSwitchPending else { return }
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        guard gestureRecognizer is UILongPressGestureRecognizer,
+              gestureRecognizer.view === libraryButton || gestureRecognizer.view === flipButton else { return true }
+        ButtonHaptics.shared.play()
+        return true
+    }
+
+    @objc private func openLibraryClicked(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, presentedViewController == nil else { return }
+        let library = UINavigationController(rootViewController: VideoLibraryViewController())
+        library.modalPresentationStyle = .fullScreen
+        present(library, animated: true)
+    }
+
+    @objc private func flipClicked(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
         flipCamera()
     }
 
     @IBAction func recordClicked(_ sender: UIButton) {
+        ButtonHaptics.shared.play()
         toggleRecording(isNeedToSaveToFile: true)
     }
 
     private func toggleRecording(isNeedToSaveToFile: Bool) {
-        if isRecording {
+        guard !isWarmingUp else { return }
+        if writerQueue.sync(execute: { isRecording }) {
             stopRecording(isNeedToSaveToFile: isNeedToSaveToFile)
         } else {
             startRecording()
@@ -114,6 +141,7 @@ final class ViewController: UIViewController {
     }
 
     @IBAction func toogleZoomClicked(_ sender: UIButton) {
+        ButtonHaptics.shared.play()
         guard let device = currentVideoInput?.device else { return }
 
         let nextZoom = currentZoom.next
@@ -133,6 +161,7 @@ final class ViewController: UIViewController {
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .videoRecording, options: [.allowBluetoothHFP, .allowBluetoothA2DP])
+            try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try session.setActive(true)
             useBluetoothInputIfAvailable()
             observeAudioRouteChanges()
@@ -202,12 +231,31 @@ final class ViewController: UIViewController {
             self.startRecording()
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                 self.stopRecording(isNeedToSaveToFile: false)
+                // Finishing the warm-up file must not keep the camera covered.
+                self.darkView.alpha = 0
+                self.isWarmingUp = false
             }
         }
     }
 
     private func setupCaptureSession() {
         captureSession = AVCaptureSession()
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(resumeCaptureSession),
+            name: AVCaptureSession.interruptionEndedNotification, object: captureSession
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(resumeCaptureSession),
+            name: UIApplication.didBecomeActiveNotification, object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(captureSessionFailed(_:)),
+            name: AVCaptureSession.runtimeErrorNotification, object: captureSession
+        )
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(captureSessionInterrupted(_:)),
+            name: AVCaptureSession.wasInterruptedNotification, object: captureSession
+        )
 
         sessionQueue.async { [weak self] in
             guard let self else { return }
@@ -227,7 +275,12 @@ final class ViewController: UIViewController {
                 self.configureVideoOutput()
                 self.configureAudioOutput()
             } catch {
-                print("Capture session setup failed: \(error)")
+                self.captureSession.commitConfiguration()
+                DispatchQueue.main.async {
+                    self.isWarmingUp = false
+                    self.presentRecordingError(error)
+                }
+                return
             }
 
             self.captureSession.commitConfiguration()
@@ -243,6 +296,48 @@ final class ViewController: UIViewController {
             }
 
             self.captureSession.startRunning()
+            DispatchQueue.main.async {
+                if !self.captureSession.isRunning {
+                    self.isWarmingUp = false
+                    self.presentRecordingError(NSError(domain: "Camera", code: -3,
+                        userInfo: [NSLocalizedDescriptionKey: "Не удалось запустить камеру. Проверьте разрешения камеры и микрофона в настройках iPhone."]))
+                }
+            }
+        }
+    }
+
+    @objc private func resumeCaptureSession() {
+        sessionQueue.async { [weak self] in
+            guard let self, self.currentVideoInput != nil,
+                  !self.captureSession.isRunning,
+                  !self.captureSession.isInterrupted else { return }
+            self.captureSession.startRunning()
+        }
+    }
+
+    @objc private func captureSessionFailed(_ notification: Notification) {
+        guard let error = notification.userInfo?[AVCaptureSessionErrorKey] as? AVError else { return }
+        if error.code == .mediaServicesWereReset {
+            resumeCaptureSession()
+        } else {
+            DispatchQueue.main.async {
+                self.darkView.alpha = 0
+                self.presentRecordingError(error)
+            }
+        }
+    }
+
+    @objc private func captureSessionInterrupted(_ notification: Notification) {
+        guard let value = notification.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber,
+              let reason = AVCaptureSession.InterruptionReason(rawValue: value.intValue) else { return }
+        print("Capture session interrupted: \(reason)")
+        // Background interruptions end automatically when the app becomes active.
+        if reason == .videoDeviceNotAvailableInBackground { return }
+        DispatchQueue.main.async {
+            guard self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
+            let error = NSError(domain: "Camera", code: value.intValue,
+                userInfo: [NSLocalizedDescriptionKey: "Камера временно недоступна. Причина прерывания: \(reason)."])
+            self.presentRecordingError(error)
         }
     }
 
@@ -357,89 +452,88 @@ final class ViewController: UIViewController {
     }
 
     private func startRecording() {
-        let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("camera.mp4")
-
-        try? FileManager.default.removeItem(at: url)
-
-        outputURL = url
-        assetWriter = nil
-        videoInput = nil
-        audioInput = nil
-        sessionStarted = false
-        startTime = .zero
-        recordingAdaptor = nil
-
-//        if let connection = videoDataOutput.connection(with: .video) {
-//            if connection.isVideoStabilizationSupported {
-//                connection.preferredVideoStabilizationMode = .cinematic
-//            }
-//            captureSession.beginConfiguration()
-//            captureSession.sessionPreset = .hd4K3840x2160
-//            captureSession.commitConfiguration()
-//        }
-        isRecording = true
-        print("Recording started → \(url.path)")
+        do {
+            let url = try VideoLibrary.recordingURL()
+            writerQueue.sync {
+                outputURL = url
+                assetWriter = nil
+                videoInput = nil
+                audioInput = nil
+                sessionStarted = false
+                startTime = .zero
+                recordingAdaptor = nil
+                isRecording = true
+            }
+        } catch {
+            darkView.alpha = 0
+            isWarmingUp = false
+            presentRecordingError(error)
+        }
     }
 
     private func stopRecording(isNeedToSaveToFile: Bool) {
-//        if let connection = videoDataOutput.connection(with: .video) {
-//            if connection.isVideoStabilizationSupported {
-//                connection.preferredVideoStabilizationMode = .standard
-//            }
-//            captureSession.beginConfiguration()
-//            captureSession.sessionPreset = .hd1920x1080
-//            captureSession.commitConfiguration()
-//        }
-        
-        isRecording = false
-
         writerQueue.async { [weak self] in
-            guard let self else { return }
+            guard let self, self.isRecording else { return }
+            self.isRecording = false
+            guard let url = self.outputURL else { return }
+            let writer = self.assetWriter
+            self.outputURL = nil
+            self.assetWriter = nil
 
-            guard let writer = self.assetWriter else { return }
+            guard let writer, writer.status == .writing else {
+                writer?.cancelWriting()
+                try? FileManager.default.removeItem(at: url)
+                DispatchQueue.main.async {
+                    if isNeedToSaveToFile {
+                        self.presentRecordingError(NSError(domain: "Recording", code: 1,
+                            userInfo: [NSLocalizedDescriptionKey: "Не удалось записать видео. Попробуйте ещё раз."]))
+                    } else {
+                        self.darkView.alpha = 0
+                        self.isWarmingUp = false
+                    }
+                }
+                return
+            }
 
             self.videoInput?.markAsFinished()
             self.audioInput?.markAsFinished()
-
-            writer.finishWriting { [weak self] in
-                guard let self, let url = self.outputURL else { return }
-
-                DispatchQueue.main.async {
-                    if isNeedToSaveToFile {
-                        self.saveVideoToPhotos(url: url) { error in
-                            if let error {
-                                print("Save error: \(error)")
-                            } else {
-                                print("Saved to Photos")
-                            }
-                            self.showAlert("no")
-                        }
-                    } else {
-                        self.darkView.alpha = 0
+            writer.finishWriting {
+                do {
+                    guard writer.status == .completed else {
+                        throw writer.error ?? NSError(domain: "Recording", code: 2,
+                            userInfo: [NSLocalizedDescriptionKey: "Не удалось завершить запись видео."])
                     }
-//                    self.presentRecordedVideoPlayer(url: url)
+                    if isNeedToSaveToFile {
+                        try VideoLibrary.save(url)
+                    } else {
+                        try FileManager.default.removeItem(at: url)
+                    }
+                    DispatchQueue.main.async {
+                        if isNeedToSaveToFile {
+                            self.showAlert("no")
+                        } else {
+                            self.darkView.alpha = 0
+                            self.isWarmingUp = false
+                        }
+                    }
+                } catch {
+                    DispatchQueue.main.async {
+                        self.darkView.alpha = 0
+                        self.isWarmingUp = false
+                        self.presentRecordingError(error)
+                    }
                 }
             }
         }
     }
-    
-    private func presentRecordedVideoPlayer(url: URL) {
-        let player = AVPlayer(url: url)
-        let playerVC = AVPlayerViewController()
-        playerVC.player = player
-        playerVC.allowsPictureInPicturePlayback = true
-        playerVC.canStartPictureInPictureAutomaticallyFromInline = true
 
-        playerVC.modalPresentationStyle = .pageSheet
-        if let sheet = playerVC.sheetPresentationController {
-            sheet.detents = [.medium()]
-            sheet.prefersGrabberVisible = true
-        }
-
-        present(playerVC, animated: true) {
-            player.play()
-        }
+    private func presentRecordingError(_ error: Error) {
+        let alert = UIAlertController(title: "Ошибка записи", message: error.localizedDescription, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in
+            ButtonHaptics.shared.play()
+        })
+        let presenter = presentedViewController ?? self
+        presenter.present(alert, animated: true)
     }
 
     private func setupWriterIfNeeded(with videoBuffer: CMSampleBuffer) {
@@ -495,9 +589,9 @@ final class ViewController: UIViewController {
     }
 
     private func handleVideo(_ sampleBuffer: CMSampleBuffer) {
-        guard isRecording else { return }
         let radians = -recordingRotation * .pi / 180 // Core Image uses a bottom-left origin.
         writerQueue.sync {
+            guard isRecording else { return }
             setupWriterIfNeeded(with: sampleBuffer)
             guard let writer = self.assetWriter,
                   let input = self.videoInput else { return }
@@ -534,11 +628,9 @@ final class ViewController: UIViewController {
     }
 
     private func handleAudio(_ sampleBuffer: CMSampleBuffer) {
-        guard isRecording else { return }
-
         writerQueue.async { [weak self] in
             guard let self else { return }
-            guard self.sessionStarted,
+            guard self.isRecording, self.sessionStarted,
                   let writer = self.assetWriter,
                   let input = self.audioInput,
                   writer.status == .writing else { return }
@@ -609,30 +701,6 @@ final class ViewController: UIViewController {
         }
     }
 
-    private func saveVideoToPhotos(url: URL, completion: @escaping (Error?) -> Void) {
-        PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
-            guard status == .authorized || status == .limited else {
-                DispatchQueue.main.async {
-                    completion(NSError(
-                        domain: "Photos",
-                        code: 1,
-                        userInfo: [NSLocalizedDescriptionKey: "Photo Library access denied"]
-                    ))
-                }
-                return
-            }
-
-            PHPhotoLibrary.shared().performChanges({
-                let request = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
-                request?.isHidden = true
-            }) { _, error in
-                DispatchQueue.main.async {
-                    completion(error)
-                }
-            }
-        }
-    }
-     
     func showAlert(_ text: String) {
         switch text {
         case "yes":
