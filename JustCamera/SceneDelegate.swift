@@ -92,6 +92,9 @@ final class CameraDisplayView: UIView {
         return imageView
     }()
     private let mediaPlayerLayer = AVPlayerLayer()
+    private var photoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
+    private var videoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
+    private var videoQuarterTurns = 0
     var rotationDegrees: CGFloat = 0 {
         didSet {
             if oldValue != rotationDegrees { setNeedsLayout() }
@@ -105,7 +108,7 @@ final class CameraDisplayView: UIView {
         displayLayer.masksToBounds = false
         displayLayer.videoGravity = .resizeAspectFill
         layer.addSublayer(displayLayer)
-        mediaPlayerLayer.videoGravity = .resizeAspect
+        mediaPlayerLayer.videoGravity = .resize
         mediaPlayerLayer.backgroundColor = UIColor.black.cgColor
         mediaPlayerLayer.isHidden = true
         layer.addSublayer(mediaPlayerLayer)
@@ -116,13 +119,12 @@ final class CameraDisplayView: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let mediaFrame = bounds
-        photoView.frame = mediaFrame
         let radians = rotationDegrees * .pi / 180
         let size = bounds.applying(CGAffineTransform(rotationAngle: -radians)).standardized.size
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        mediaPlayerLayer.frame = mediaFrame
+        layoutPhoto()
+        layoutVideo()
         displayLayer.bounds = CGRect(x: 0, y: 0, width: size.width * 1.02, height: size.height * 1.02)
         displayLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
         displayLayer.setAffineTransform(CGAffineTransform(rotationAngle: radians))
@@ -133,11 +135,17 @@ final class CameraDisplayView: UIView {
 
     func showPhoto(_ image: UIImage) {
         photoView.image = image
+        photoView.contentMode = .scaleToFill
         photoView.isHidden = false
         mediaPlayerLayer.player = nil
         mediaPlayerLayer.isHidden = true
         displayLayer.isHidden = true
         clipsToBounds = true
+        setNeedsLayout()
+    }
+
+    func setPhotoViewport(_ normalized: CGRect) {
+        photoViewport = Self.sanitizedViewport(normalized)
         setNeedsLayout()
     }
 
@@ -149,6 +157,67 @@ final class CameraDisplayView: UIView {
         displayLayer.isHidden = true
         clipsToBounds = true
         setNeedsLayout()
+    }
+
+    func setVideoViewport(_ normalized: CGRect) {
+        videoViewport = Self.sanitizedViewport(normalized)
+        setNeedsLayout()
+    }
+
+    func setVideoRotation(_ quarterTurns: Int) {
+        videoQuarterTurns = ((quarterTurns % 4) + 4) % 4
+        setNeedsLayout()
+    }
+
+    private func layoutPhoto() {
+        guard let image = photoView.image, photoViewport.width > 0, photoViewport.height > 0 else {
+            photoView.frame = bounds
+            return
+        }
+        let visible = CGSize(width: image.size.width * photoViewport.width,
+                             height: image.size.height * photoViewport.height)
+        photoView.frame = Self.frame(for: visible, viewport: photoViewport, in: bounds)
+    }
+
+    private func layoutVideo() {
+        let native = mediaPlayerLayer.player?.currentItem?.presentationSize ?? .zero
+        guard native.width > 0, native.height > 0, videoViewport.width > 0, videoViewport.height > 0 else {
+            mediaPlayerLayer.videoGravity = .resizeAspect
+            mediaPlayerLayer.setAffineTransform(.identity)
+            mediaPlayerLayer.frame = bounds
+            return
+        }
+        let turns = videoQuarterTurns
+        let oriented = turns % 2 == 1 ? CGSize(width: native.height, height: native.width) : native
+        mediaPlayerLayer.videoGravity = .resize
+        let visible = CGSize(width: oriented.width * videoViewport.width,
+                             height: oriented.height * videoViewport.height)
+        let full = Self.frame(for: visible, viewport: videoViewport, in: bounds)
+        let nativeSize = turns % 2 == 1 ? CGSize(width: full.height, height: full.width) : full.size
+        mediaPlayerLayer.bounds = CGRect(origin: .zero, size: nativeSize)
+        mediaPlayerLayer.position = CGPoint(x: full.midX, y: full.midY)
+        mediaPlayerLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        mediaPlayerLayer.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(turns) * .pi / 2))
+    }
+
+    private static func sanitizedViewport(_ rect: CGRect) -> CGRect {
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let clamped = rect.standardized.intersection(unit)
+        if clamped.isNull || clamped.width < 0.001 || clamped.height < 0.001 { return unit }
+        return clamped
+    }
+
+    /// Places the full media so `viewport` (normalized) aspect-fits inside `bounds`.
+    static func frame(for visibleSize: CGSize, viewport: CGRect, in bounds: CGRect) -> CGRect {
+        guard visibleSize.width > 0, visibleSize.height > 0, bounds.width > 0, bounds.height > 0 else { return bounds }
+        let fittedScale = min(bounds.width / visibleSize.width, bounds.height / visibleSize.height)
+        let fitted = CGSize(width: visibleSize.width * fittedScale, height: visibleSize.height * fittedScale)
+        let fittedOrigin = CGPoint(x: bounds.midX - fitted.width / 2, y: bounds.midY - fitted.height / 2)
+        let full = CGSize(width: fitted.width / viewport.width, height: fitted.height / viewport.height)
+        return CGRect(x: fittedOrigin.x - viewport.minX * full.width,
+                      y: fittedOrigin.y - viewport.minY * full.height,
+                      width: full.width,
+                      height: full.height)
     }
 
     func showCamera() {

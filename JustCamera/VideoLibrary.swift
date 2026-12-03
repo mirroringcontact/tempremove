@@ -37,15 +37,16 @@ enum VideoLibrary {
 
     static func videos() throws -> [SavedMedia] {
         try FileManager.default.contentsOfDirectory(at: directory("Videos"),
-                                                    includingPropertiesForKeys: [.creationDateKey, .isRegularFileKey])
+                                                    includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey])
             .filter { url in
                 guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
                 return type.conforms(to: .movie) || type.conforms(to: .image)
             }
             .compactMap { url in
-                let values = try url.resourceValues(forKeys: [.creationDateKey, .isRegularFileKey])
+                let values = try url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey])
                 guard values.isRegularFile == true else { return nil }
-                return SavedMedia(url: url, date: values.creationDate ?? .distantPast)
+                let added = values.contentModificationDate ?? values.creationDate ?? .distantPast
+                return SavedMedia(url: url, date: added)
             }
             .sorted { $0.date > $1.date }
     }
@@ -74,10 +75,13 @@ enum VideoLibrary {
                 do {
                     defer { try? FileManager.default.removeItem(at: staging) }
                     if let error { throw error }
-                    if let date = asset.creationDate {
-                        try FileManager.default.setAttributes([.creationDate: date], ofItemAtPath: staging.path)
-                    }
+                    // Library order follows when the file arrived here, not when it was shot.
+                    let added = Date()
+                    try FileManager.default.setAttributes([.creationDate: added, .modificationDate: added],
+                                                          ofItemAtPath: staging.path)
                     try FileManager.default.moveItem(at: staging, to: destination)
+                    try FileManager.default.setAttributes([.creationDate: added, .modificationDate: added],
+                                                          ofItemAtPath: destination.path)
                     progress.completedUnitCount = 1000
                     continuation.resume()
                 } catch { continuation.resume(throwing: error) }
@@ -111,8 +115,11 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     private let collectionView: UICollectionView
     private let header = UIStackView()
     private let footer = UIStackView()
-    private let titleLabel = UILabel()
+
     private let closeButton = UIButton()
+    private let titleLabel = UILabel()
+    private var titleAvoidsImport: NSLayoutConstraint?
+    private var titleAvoidsSelect: NSLayoutConstraint?
     private let importButton = UIButton()
     private let selectButton = UIButton()
     private let saveButton = UIButton()
@@ -126,6 +133,13 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     private var isApplyingItems = false
     private var pendingItems: [SavedMedia]?
     private var loopingPlayer: AVPlayer?
+    private var playbackIndex: Int?
+    private var keepPlaybackIndex = false
+    private var isPaging = false
+    private var pageLoadID = 0
+    private var pagePan: UIPanGestureRecognizer?
+    private weak var videoViewer: LibraryPlayerViewController?
+    private weak var photoViewer: PhotoViewController?
     private weak var playbackCamera: ViewController?
     private var playbackEndObserver: NSObjectProtocol?
     private var playerLayoutObservations: [NSKeyValueObservation] = []
@@ -139,6 +153,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     private var importProgressObservation: NSKeyValueObservation?
     private var importFileIndex = 0
     private let importLabel = UILabel()
+    private var shownImportKey = ""
     private let importProgressBar = UIProgressView(progressViewStyle: .bar)
     private let importSpinner = UIActivityIndicatorView(style: .medium)
     private var dragAnchor: Int?
@@ -180,7 +195,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         collectionView.addGestureRecognizer(selectionPan)
         collectionView.panGestureRecognizer.require(toFail: selectionPan)
         updateSelectionControls()
-        collectionView.backgroundColor = .systemBackground
+        collectionView.backgroundColor = .black
         collectionView.register(VideoCell.self, forCellWithReuseIdentifier: "Video")
         message.textAlignment = .center
         message.numberOfLines = 0
@@ -214,18 +229,21 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         deleteButton.configuration?.baseForegroundColor = .systemRed
         deleteButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         deleteButton.accessibilityLabel = "Удалить выбранные файлы"
-        titleLabel.font = .systemFont(ofSize: 24, weight: .bold)
+        titleLabel.text = "Медиатека"
+        titleLabel.font = .preferredFont(forTextStyle: .headline)
         titleLabel.textColor = .white
-        titleLabel.adjustsFontSizeToFitWidth = true
-        titleLabel.minimumScaleFactor = 0.65
+        titleLabel.textAlignment = .center
+        titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        titleLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         shadeGradient.colors = [UIColor.black.withAlphaComponent(0.9).cgColor, UIColor.clear.cgColor]
         topShade.layer.addSublayer(shadeGradient)
         topShade.isUserInteractionEnabled = false
         view.addSubview(topShade)
-        let row = UIStackView(arrangedSubviews: [closeButton, titleLabel, importButton, selectButton])
+        let spacer = UIView()
+        spacer.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [closeButton, spacer, importButton, selectButton])
         row.spacing = 12
         row.alignment = .center
         let progressRow = UIStackView(arrangedSubviews: [importSpinner, importLabel])
@@ -244,6 +262,20 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         header.addArrangedSubview(importStatus)
         header.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(header)
+        view.addSubview(titleLabel)
+        let titleCenter = titleLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor)
+        titleCenter.priority = .defaultHigh
+        let avoidsImport = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: importButton.leadingAnchor, constant: -8)
+        let avoidsSelect = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: selectButton.leadingAnchor, constant: -8)
+        avoidsSelect.isActive = false
+        titleAvoidsImport = avoidsImport
+        titleAvoidsSelect = avoidsSelect
+        NSLayoutConstraint.activate([
+            titleCenter,
+            titleLabel.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: 8),
+            avoidsImport
+        ])
         footer.spacing = 12
         footer.alignment = .center
         footer.addArrangedSubview(saveButton)
@@ -375,7 +407,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "Video", for: indexPath) as! VideoCell
         let width = collectionView.bounds.inset(by: collectionView.adjustedContentInset).width
         let cellWidth = floor((width - 8) / 5)
-        let previewDimension = min(2048, max(1024, ceil(cellWidth * traitCollection.displayScale * 2)))
+        let previewDimension = max(1, ceil(cellWidth * traitCollection.displayScale))
         cell.configure(videos[indexPath.item], previewDimension: previewDimension)
         cell.setSelectionMode(isSelectingVideos)
         return cell
@@ -383,7 +415,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell,
                                  forItemAt indexPath: IndexPath) {
-        guard let cell = cell as? VideoCell, videos.indices.contains(indexPath.item) else { return }
+        guard let cell = cell as? VideoCell else { return }
+        guard videos.indices.contains(indexPath.item) else { return }
         cell.setSelectionMode(isSelectingVideos)
         if isSelectingVideos && selectedURLs.contains(videos[indexPath.item].url) {
             collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
@@ -416,18 +449,28 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             collectionView.deselectItem(at: indexPath, animated: false)
             let item = videos[indexPath.item]
             if item.isVideo {
-                presentVideo(item)
+                presentVideo(item, at: indexPath.item)
             } else {
-                showAppOverlay(PhotoViewController(url: item.url))
+                presentPhoto(item.url, at: indexPath.item)
             }
         }
     }
 
-    private func presentVideo(_ video: SavedMedia) {
+    private func presentPhoto(_ url: URL, at index: Int) {
+        playbackIndex = index
+        let controller = PhotoViewController(url: url)
+        photoViewer = controller
+        showAppOverlay(controller)
+        attachPaging(to: controller.view)
+    }
+
+    private func presentVideo(_ video: SavedMedia, at index: Int) {
         guard loopingPlayer == nil,
               let camera = (UIApplication.shared.delegate as? AppDelegate)?.cameraController else { return }
         playbackCamera = camera
-        let controller = AVPlayerViewController()
+        playbackIndex = index
+        let controller = LibraryPlayerViewController()
+        videoViewer = controller
         let player = AVPlayer(url: video.url)
         player.allowsExternalPlayback = true
         // The TV scene draws this player itself. External playback would replace that scene.
@@ -462,7 +505,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             playerLayoutObservations.append(item.observe(\.presentationSize, options: [.new]) { _, _ in logLayout() })
             playerLayoutObservations.append(item.observe(\.status, options: [.new]) { _, _ in logLayout() })
         }
-        controller.videoGravity = .resizeAspectFill
+        controller.videoGravity = .resizeAspect
         camera.beginLibraryPlayback { [weak self, controller, player] error in
             guard let self, self.loopingPlayer === player else { return }
             if let error {
@@ -476,7 +519,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             }
             if !camera.showLibraryVideo(controller, onClose: { [weak self] in self?.stopVideoPlayback() }) {
                 stopVideoPlayback()
+                return
             }
+            self.attachPaging(to: controller.view)
         }
     }
 
@@ -495,12 +540,16 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         playerLayoutObservations.removeAll()
         loopingPlayer?.pause()
         loopingPlayer = nil
+        videoViewer = nil
         if let playbackEndObserver {
             NotificationCenter.default.removeObserver(playbackEndObserver)
             self.playbackEndObserver = nil
         }
         playbackCamera?.endLibraryPlayback()
         playbackCamera = nil
+        guard !keepPlaybackIndex else { return }
+        playbackIndex = nil
+        isPaging = false
     }
 
     deinit {
@@ -534,11 +583,256 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === pagePan, let host = pagePan?.view {
+            guard !isPaging, isReadyToPage(host) else { return false }
+            let velocity = pagePan?.velocity(in: host.superview) ?? .zero
+            guard abs(velocity.x) > abs(velocity.y) * 1.2 else { return false }
+            if host === videoViewer?.view {
+                let transportTop = host.bounds.height - host.safeAreaInsets.bottom - 72
+                if (pagePan?.location(in: host).y ?? 0) >= transportTop { return false }
+            }
+            return true
+        }
         guard gestureRecognizer === selectionPan else { return true }
         let velocity = selectionPan.velocity(in: collectionView)
         return isSelectingVideos && !isPerformingAction
             && abs(velocity.x) > abs(velocity.y)
             && collectionView.indexPathForItem(at: selectionPan.location(in: collectionView)) != nil
+    }
+
+    private func attachPaging(to view: UIView) {
+        if let pagePan { pagePan.view?.removeGestureRecognizer(pagePan) }
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(page(_:)))
+        pan.delegate = self
+        pan.maximumNumberOfTouches = 1
+        view.addGestureRecognizer(pan)
+        pagePan = pan
+    }
+
+    private func isReadyToPage(_ host: UIView) -> Bool {
+        if host === videoViewer?.view { return videoViewer?.isReadyToPage ?? false }
+        if host === photoViewer?.view { return photoViewer?.isReadyToPage ?? false }
+        return false
+    }
+
+    private func canStep(_ delta: Int) -> Bool {
+        guard let playbackIndex else { return false }
+        return videos.indices.contains(playbackIndex + delta)
+    }
+
+    @objc private func page(_ gesture: UIPanGestureRecognizer) {
+        guard let host = gesture.view, let container = host.superview else { return }
+        let translation = gesture.translation(in: container).x
+        switch gesture.state {
+        case .changed:
+            var offset = translation
+            if offset < 0, !canStep(1) { offset *= 0.3 }
+            if offset > 0, !canStep(-1) { offset *= 0.3 }
+            host.transform = CGAffineTransform(translationX: offset, y: 0)
+        case .cancelled, .failed:
+            UIView.animate(withDuration: 0.2) { host.transform = .identity }
+        case .ended:
+            let velocity = gesture.velocity(in: container).x
+            let projected = translation + velocity * 0.12
+            let threshold = max(80, host.bounds.width * 0.22)
+            let delta: Int
+            if projected <= -threshold, canStep(1) { delta = 1 }
+            else if projected >= threshold, canStep(-1) { delta = -1 }
+            else { delta = 0 }
+            guard delta != 0 else {
+                UIView.animate(withDuration: 0.2) { host.transform = .identity }
+                return
+            }
+            commitPage(delta: delta, host: host)
+        default:
+            break
+        }
+    }
+
+    private func commitPage(delta: Int, host: UIView) {
+        isPaging = true
+        pageLoadID += 1
+        let load = pageLoadID
+        ButtonHaptics.shared.play()
+        resolveNeighbor(delta: delta) { [weak self] url, isVideo, index in
+            guard let self, self.pageLoadID == load else { return }
+            guard let url else {
+                UIView.animate(withDuration: 0.2) { host.transform = .identity }
+                self.isPaging = false
+                return
+            }
+            let width = host.bounds.width
+            let exitX: CGFloat = delta > 0 ? -width : width
+            let enterX = -exitX
+            guard let snapshot = host.snapshotView(afterScreenUpdates: false), let container = host.superview else {
+                self.showPagedItem(url, isVideo: isVideo, index: index, host: host)
+                host.transform = .identity
+                self.isPaging = false
+                return
+            }
+            snapshot.bounds = host.bounds
+            snapshot.center = CGPoint(x: host.center.x - host.transform.tx, y: host.center.y - host.transform.ty)
+            snapshot.transform = host.transform
+            container.addSubview(snapshot)
+            let sameViewer = (isVideo && host === self.videoViewer?.view) || (!isVideo && host === self.photoViewer?.view)
+            let reveal = {
+                UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) {
+                    snapshot.transform = CGAffineTransform(translationX: exitX, y: 0)
+                    (sameViewer ? host : self.currentPageHost ?? host).transform = .identity
+                } completion: { _ in
+                    snapshot.removeFromSuperview()
+                    if !sameViewer { self.removePageHost(host) }
+                    self.isPaging = false
+                }
+            }
+            if sameViewer {
+                host.transform = CGAffineTransform(translationX: enterX, y: 0)
+                self.showPagedItem(url, isVideo: isVideo, index: index, host: host)
+                host.layoutIfNeeded()
+                reveal()
+            } else {
+                self.presentPagedViewer(url, isVideo: isVideo, index: index, enterX: enterX)
+                reveal()
+            }
+        }
+    }
+
+    private var currentPageHost: UIView? {
+        videoViewer?.view ?? photoViewer?.view
+    }
+
+    private func resolveNeighbor(delta: Int, completion: @escaping (URL?, Bool, Int) -> Void) {
+        guard let playbackIndex, canStep(delta) else {
+            completion(nil, false, 0)
+            return
+        }
+        let next = playbackIndex + delta
+        let item = videos[next]
+        finishResolvingVideo(item.url, isVideo: item.isVideo, index: next, completion: completion)
+    }
+
+    private func finishResolvingVideo(_ url: URL, isVideo: Bool, index: Int, completion: @escaping (URL?, Bool, Int) -> Void) {
+        guard isVideo, loopingPlayer == nil else {
+            completion(url, isVideo, index)
+            return
+        }
+        guard let camera = (UIApplication.shared.delegate as? AppDelegate)?.cameraController else {
+            completion(nil, true, index)
+            return
+        }
+        playbackCamera = camera
+        camera.beginLibraryPlayback { [weak self] error in
+            guard let self else { return }
+            if error != nil {
+                if self.loopingPlayer == nil { self.playbackCamera = nil }
+                completion(nil, true, index)
+                return
+            }
+            completion(url, true, index)
+        }
+    }
+
+    private func showPagedItem(_ url: URL, isVideo: Bool, index: Int, host: UIView) {
+        playbackIndex = index
+        if isVideo {
+            let item = AVPlayerItem(url: url)
+            loopingPlayer?.replaceCurrentItem(with: item)
+            if let observer = playbackEndObserver {
+                NotificationCenter.default.removeObserver(observer)
+                playbackEndObserver = nil
+            }
+            if let player = loopingPlayer {
+                playbackEndObserver = NotificationCenter.default.addObserver(
+                    forName: AVPlayerItem.didPlayToEndTimeNotification, object: player.currentItem, queue: .main
+                ) { [weak self, weak player] _ in
+                    guard let self, let player, self.loopingPlayer === player else { return }
+                    player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
+                        DispatchQueue.main.async {
+                            guard finished, let self, let player, self.loopingPlayer === player else { return }
+                            player.play()
+                        }
+                    }
+                }
+                playbackCamera?.showLibraryVideoOnTV(player)
+            }
+            videoViewer?.showPagedVideo()
+        } else if let image = MediaImage.load(url, maximumDimension: 4096) {
+            photoViewer?.showPagedImage(image)
+        }
+    }
+
+    private func presentPagedViewer(_ url: URL, isVideo: Bool, index: Int, enterX: CGFloat) {
+        playbackIndex = index
+        keepPlaybackIndex = true
+        if isVideo {
+            photoViewer?.closeAppOverlay(animated: false)
+            photoViewer = nil
+            guard let camera = playbackCamera ?? (UIApplication.shared.delegate as? AppDelegate)?.cameraController else {
+                keepPlaybackIndex = false
+                return
+            }
+            playbackCamera = camera
+            let controller = LibraryPlayerViewController()
+            videoViewer = controller
+            let player = AVPlayer(url: url)
+            player.allowsExternalPlayback = true
+            player.usesExternalPlaybackWhileExternalScreenIsActive = false
+            player.externalPlaybackVideoGravity = .resizeAspect
+            player.actionAtItemEnd = .none
+            loopingPlayer = player
+            if let playbackEndObserver { NotificationCenter.default.removeObserver(playbackEndObserver) }
+            playbackEndObserver = NotificationCenter.default.addObserver(
+                forName: AVPlayerItem.didPlayToEndTimeNotification, object: player.currentItem, queue: .main
+            ) { [weak self, weak player] _ in
+                guard let self, let player, self.loopingPlayer === player else { return }
+                player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
+                    DispatchQueue.main.async {
+                        guard finished, let self, let player, self.loopingPlayer === player else { return }
+                        player.play()
+                    }
+                }
+            }
+            controller.player = player
+            controller.videoGravity = .resizeAspect
+            if !camera.showLibraryVideo(controller, onClose: { [weak self] in self?.stopVideoPlayback() },
+                                        animated: false, coveringOverlays: true) {
+                stopVideoPlayback()
+                keepPlaybackIndex = false
+                return
+            }
+            controller.view.transform = CGAffineTransform(translationX: enterX, y: 0)
+            attachPaging(to: controller.view)
+        } else {
+            cameraCloseVideoForPaging()
+            let controller = PhotoViewController(url: url)
+            photoViewer = controller
+            showAppOverlay(controller, animated: false)
+            if let image = MediaImage.load(url, maximumDimension: 4096) {
+                controller.showPagedImage(image)
+            }
+            controller.view.transform = CGAffineTransform(translationX: enterX, y: 0)
+            attachPaging(to: controller.view)
+        }
+        keepPlaybackIndex = false
+    }
+
+    private func cameraCloseVideoForPaging() {
+        keepPlaybackIndex = true
+        playbackCamera?.closeLibraryVideo(animated: false)
+        keepPlaybackIndex = false
+    }
+
+    private func removePageHost(_ host: UIView) {
+        if host === videoViewer?.view {
+            cameraCloseVideoForPaging()
+        } else if host === photoViewer?.view {
+            keepPlaybackIndex = true
+            photoViewer?.closeAppOverlay(animated: false)
+            photoViewer = nil
+            keepPlaybackIndex = false
+        } else {
+            host.removeFromSuperview()
+        }
     }
 
     @objc private func dragSelection(_ gesture: UIPanGestureRecognizer) {
@@ -638,15 +932,16 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     private func updateSelectionControls() {
         if !isPerformingAction {
-            title = isSelectingVideos ? "Выбрано: \(selectedURLs.count)" : "Медиатека"
+            titleLabel.text = isSelectingVideos ? "Выбрано: \(selectedURLs.count)" : "Медиатека"
         }
-        titleLabel.text = title
         closeButton.isEnabled = !isPerformingAction
         selectButton.configuration?.title = isSelectingVideos ? "Готово" : "Выбрать"
         selectButton.isEnabled = !isPerformingAction
         importButton.configuration?.title = isImporting ? "Импорт…" : "Импорт"
         importButton.isHidden = isSelectingVideos
         importButton.isEnabled = !isImporting && !isPerformingAction
+        titleAvoidsImport?.isActive = !importButton.isHidden
+        titleAvoidsSelect?.isActive = importButton.isHidden
         saveButton.isEnabled = !selectedURLs.isEmpty && !isPerformingAction
         deleteButton.isEnabled = !selectedURLs.isEmpty && !isPerformingAction
         footer.isHidden = !isSelectingVideos
@@ -667,6 +962,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         let hasProgress = reportedFraction.isFinite && reportedFraction > 0
         let fraction = hasProgress ? min(1, reportedFraction) : 0
         let percent = Int(fraction * 100)
+        let key = "\(file)-\(percent)"
+        guard key != shownImportKey else { return }
+        shownImportKey = key
         importLabel.text = "Импорт \(file)/\(total)" + (hasProgress ? " · \(percent)%" : " · Ожидание…")
         importProgressBar.setProgress(Float((Double(file - 1) + fraction) / Double(total)), animated: true)
     }
@@ -695,14 +993,13 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
                     try await VideoLibrary.importItem(from: result) { [weak self] progress in
                         DispatchQueue.main.async {
                             guard let self, self.isImporting, self.importFileIndex == index + 1 else { return }
-                            self.importProgressObservation = progress.observe(\.fractionCompleted, options: [.initial, .new]) { [weak self] progress, _ in
+                            self.importProgressObservation = progress.observe(\.fractionCompleted, options: [.new]) { [weak self] progress, _ in
                                 DispatchQueue.main.async {
                                     self?.showImportProgress(file: index + 1, total: results.count, progress: progress)
                                 }
                             }
                         }
                     }
-                    NotificationCenter.default.post(name: VideoLibrary.didChange, object: nil)
                 } catch {
                     failures += 1
                     if firstError == nil { firstError = error.localizedDescription }
@@ -713,6 +1010,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             importProgressObservation = nil
             importSpinner.stopAnimating()
             importStatus.isHidden = true
+            if failures < results.count {
+                NotificationCenter.default.post(name: VideoLibrary.didChange, object: nil)
+            }
             updateSelectionControls()
             if failures > 0 {
                 showResult("Не удалось импортировать файлы (\(failures)).\n" + (firstError ?? ""))
@@ -818,34 +1118,30 @@ private final class VideoCell: UICollectionViewCell {
 
     private func updateCheckmark() {
         checkmark.isHidden = !showsSelection
-        let symbol = isSelected ? "checkmark.circle.fill" : "circle"
-        let configuration = UIImage.SymbolConfiguration(paletteColors: isSelected ? [.white, .systemBlue] : [.white])
-        checkmark.image = UIImage(systemName: symbol, withConfiguration: configuration)
-        checkmark.backgroundColor = UIColor.black.withAlphaComponent(0.3)
+        checkmark.image = UIImage(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+        checkmark.tintColor = .systemBlue
         accessibilityTraits = isSelected && showsSelection ? [.button, .selected] : .button
         accessibilityValue = showsSelection ? (isSelected ? "Выбрано" : "Не выбрано") : nil
     }
     private var task: Task<Void, Never>?
     private var generator: AVAssetImageGenerator?
+    private var mediaURL: URL?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         thumbnail.contentMode = .scaleAspectFill
         thumbnail.clipsToBounds = true
-        thumbnail.backgroundColor = .secondarySystemBackground
-        caption.font = .monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
+        caption.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         caption.textColor = .white
-        caption.numberOfLines = 2
         caption.textAlignment = .right
-        caption.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        caption.backgroundColor = UIColor.black.withAlphaComponent(0.5)
         thumbnail.translatesAutoresizingMaskIntoConstraints = false
         caption.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(thumbnail)
         contentView.addSubview(caption)
         checkmark.translatesAutoresizingMaskIntoConstraints = false
         checkmark.contentMode = .scaleAspectFit
-        checkmark.layer.cornerRadius = 13
-        checkmark.clipsToBounds = true
+        checkmark.tintColor = .systemBlue
         contentView.addSubview(checkmark)
         NSLayoutConstraint.activate([
             checkmark.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
@@ -872,23 +1168,36 @@ private final class VideoCell: UICollectionViewCell {
         generator?.cancelAllCGImageGeneration()
         thumbnail.image = nil
         caption.text = nil
+        mediaURL = nil
         setSelectionMode(false)
     }
 
     func configure(_ video: SavedMedia, previewDimension: CGFloat) {
-        task?.cancel()
-        generator?.cancelAllCGImageGeneration()
-        thumbnail.image = nil
         let date = video.date.formatted(.dateTime.day().month().year())
-        caption.text = date
-        accessibilityLabel = (video.isVideo ? "Видео, " : "Фото, ") + date
+        if mediaURL != video.url {
+            task?.cancel()
+            generator?.cancelAllCGImageGeneration()
+            mediaURL = video.url
+            caption.text = nil
+            accessibilityLabel = (video.isVideo ? "Видео, " : "Фото, ") + date
+            thumbnail.image = ThumbnailCache.images.object(forKey: video.url as NSURL)
+        }
+        if thumbnail.image != nil {
+            if video.isVideo, caption.text == nil {
+                loadDuration(of: video)
+            }
+            return
+        }
         guard video.isVideo else {
             generator = nil
+            let url = video.url
             task = Task { [weak self] in
                 let image = await Task.detached {
-                    MediaImage.load(video.url, maximumDimension: previewDimension)
+                    MediaImage.load(url, maximumDimension: previewDimension)
                 }.value
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, let image else { return }
+                ThumbnailCache.images.setObject(image, forKey: url as NSURL)
+                guard self?.mediaURL == url else { return }
                 self?.thumbnail.image = image
             }
             return
@@ -897,27 +1206,54 @@ private final class VideoCell: UICollectionViewCell {
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: previewDimension, height: previewDimension)
+        let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
+        generator.requestedTimeToleranceBefore = tolerance
+        generator.requestedTimeToleranceAfter = tolerance
         self.generator = generator
+        let url = video.url
         task = Task { [weak self] in
-            do {
-                let duration = try await asset.load(.duration).seconds
-                guard !Task.isCancelled else { return }
-                let seconds = duration.isFinite ? max(0, Int(duration)) : 0
-                let text = seconds >= 3600
-                    ? String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-                    : String(format: "%d:%02d", seconds / 60, seconds % 60)
-                self?.caption.text = text + "\n" + date
+            async let duration = asset.load(.duration)
+            async let frame = generator.image(at: .zero)
+            if let seconds = try? await duration.seconds, seconds.isFinite, self?.mediaURL == url {
+                let text = Self.durationText(seconds)
+                self?.caption.text = text
                 self?.accessibilityLabel = "Видео, " + date + ", " + text
-                let frame = try await generator.image(at: .zero)
-                guard !Task.isCancelled else { return }
-                self?.thumbnail.image = UIImage(cgImage: frame.image)
-            } catch {
-                // Date and a placeholder remain available for files with no decodable thumbnail.
+            }
+            if let image = try? await frame.image {
+                let poster = UIImage(cgImage: image)
+                ThumbnailCache.images.setObject(poster, forKey: url as NSURL)
+                guard self?.mediaURL == url else { return }
+                self?.thumbnail.image = poster
             }
         }
     }
+
+    private func loadDuration(of video: SavedMedia) {
+        let asset = AVURLAsset(url: video.url)
+        let url = video.url
+        let date = video.date.formatted(.dateTime.day().month().year())
+        task = Task { [weak self] in
+            guard let seconds = try? await asset.load(.duration).seconds, seconds.isFinite else { return }
+            guard self?.mediaURL == url else { return }
+            let text = Self.durationText(seconds)
+            self?.caption.text = text
+            self?.accessibilityLabel = "Видео, " + date + ", " + text
+        }
+    }
+
+    private static func durationText(_ seconds: Double) -> String {
+        let whole = max(0, Int(seconds))
+        if whole >= 3600 {
+            return String(format: "%d:%02d:%02d", whole / 3600, whole / 60 % 60, whole % 60)
+        }
+        return String(format: "%d:%02d", whole / 60, whole % 60)
+    }
 }
 
+
+private enum ThumbnailCache {
+    static let images = NSCache<NSURL, UIImage>()
+}
 
 private enum MediaImage {
     static func load(_ url: URL, maximumDimension: CGFloat) -> UIImage? {
@@ -933,12 +1269,411 @@ private enum MediaImage {
     }
 }
 
+private final class FittedVideoView: UIView {
+    override class var layerClass: AnyClass { AVPlayerLayer.self }
+    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+}
+
+final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecognizerDelegate {
+    var onClose: (() -> Void)?
+    var isReadyToPage: Bool { zoom <= 1.01 }
+    private var zoom: CGFloat = 1
+    private var pan = CGPoint.zero
+    private var pinchStartZoom: CGFloat = 1
+    private var panStart = CGPoint.zero
+    private var quarterTurns = 0
+    private var sizeObservation: NSKeyValueObservation?
+    private var chromeTimer: Timer?
+    private weak var videoLayer: AVPlayerLayer?
+    private var layerTakenOver = false
+    private var systemVideoHidden = false
+    private let fittedVideo = FittedVideoView()
+    private let closeButton = UIButton()
+    private let rotateButton = UIButton()
+
+    override var player: AVPlayer? {
+        get { super.player }
+        set {
+            super.player = newValue
+            observePresentationSize()
+        }
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        videoGravity = .resizeAspect
+        fittedVideo.isHidden = true
+        fittedVideo.isUserInteractionEnabled = false
+        fittedVideo.playerLayer.videoGravity = .resizeAspect
+        configureChrome()
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinch(_:)))
+        pinch.delegate = self
+        let panGesture = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
+        panGesture.delegate = self
+        panGesture.maximumNumberOfTouches = 2
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(doubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        view.addGestureRecognizer(pinch)
+        view.addGestureRecognizer(panGesture)
+        view.addGestureRecognizer(doubleTap)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        chromeTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in self?.syncChrome() }
+        RunLoop.main.add(timer, forMode: .common)
+        chromeTimer = timer
+        syncChrome()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        chromeTimer?.invalidate()
+        chromeTimer = nil
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        view.bringSubviewToFront(closeButton)
+        view.bringSubviewToFront(rotateButton)
+        syncChrome()
+        guard quarterTurns != 0 || zoom > 1.01 || pan != .zero else {
+            videoGravity = .resizeAspect
+            return
+        }
+        applyViewport()
+    }
+
+    private func configureChrome() {
+        var closeConfiguration = UIButton.Configuration.glass()
+        closeConfiguration.image = UIImage(systemName: "xmark")
+        closeConfiguration.cornerStyle = .capsule
+        closeButton.configuration = closeConfiguration
+        closeButton.accessibilityLabel = "Закрыть видео"
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.addAction(UIAction { [weak self] _ in
+            ButtonHaptics.shared.play()
+            self?.onClose?()
+        }, for: .touchUpInside)
+
+        var rotateConfiguration = UIButton.Configuration.glass()
+        rotateConfiguration.image = UIImage(systemName: "rotate.right")
+        rotateConfiguration.cornerStyle = .capsule
+        rotateButton.configuration = rotateConfiguration
+        rotateButton.accessibilityLabel = "Повернуть"
+        rotateButton.translatesAutoresizingMaskIntoConstraints = false
+        rotateButton.addAction(UIAction { [weak self] _ in self?.rotateContent() }, for: .touchUpInside)
+
+        view.addSubview(closeButton)
+        view.addSubview(rotateButton)
+        NSLayoutConstraint.activate([
+            closeButton.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
+            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            closeButton.widthAnchor.constraint(equalToConstant: 44),
+            closeButton.heightAnchor.constraint(equalToConstant: 44),
+            rotateButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            rotateButton.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 12),
+            rotateButton.widthAnchor.constraint(equalToConstant: 44),
+            rotateButton.heightAnchor.constraint(equalToConstant: 44)
+        ])
+    }
+
+    private func syncChrome() {
+        let visible = systemControlsVisible()
+        guard closeButton.alpha != (visible ? 1 : 0) else { return }
+        UIView.animate(withDuration: 0.2) {
+            self.closeButton.alpha = visible ? 1 : 0
+            self.rotateButton.alpha = visible ? 1 : 0
+        }
+        closeButton.isUserInteractionEnabled = visible
+        rotateButton.isUserInteractionEnabled = visible
+    }
+
+    func showPagedVideo() {
+        quarterTurns = 0
+        zoom = 1
+        pan = .zero
+        videoGravity = .resizeAspect
+        let layer = videoLayer ?? playerLayer(in: view.layer)
+        videoLayer = layer
+        if layerTakenOver {
+            layer?.setAffineTransform(.identity)
+            layer?.frame = view.bounds
+        }
+        layerTakenOver = false
+        layer?.setAffineTransform(.identity)
+        observePresentationSize()
+        applyViewport()
+        player?.play()
+    }
+
+    /// The player does not publish whether its transport is on screen. Walk the real buttons: their containers often stay opaque while the buttons fade.
+    private func systemControlsVisible() -> Bool {
+        var smallFound = 0
+        var smallVisible = 0
+        var barFound = false
+        var barVisible = false
+        func walk(_ candidate: UIView, ancestorsShown: Bool) {
+            if candidate === closeButton || candidate === rotateButton || candidate === contentOverlayView { return }
+            if isVideoSurface(candidate) { return }
+            let shown = ancestorsShown && !candidate.isHidden && candidate.alpha > 0.2
+            if isSystemChrome(candidate) {
+                let small = candidate.bounds.height > 8 && candidate.bounds.height < 96 && candidate.bounds.width < 180
+                if small {
+                    smallFound += 1
+                    if shown { smallVisible += 1 }
+                } else if candidate.bounds.height > 8 {
+                    barFound = true
+                    if shown { barVisible = true }
+                }
+            }
+            let childrenShown = ancestorsShown && !candidate.isHidden && candidate.alpha > 0.05
+            for child in candidate.subviews {
+                walk(child, ancestorsShown: childrenShown)
+            }
+        }
+        walk(view, ancestorsShown: true)
+        if smallFound > 0 { return smallVisible > 0 }
+        if barFound { return barVisible }
+        return true
+    }
+
+    private func isSystemChrome(_ candidate: UIView) -> Bool {
+        if candidate is UIControl { return true }
+        if candidate.accessibilityTraits.contains(.button), candidate.bounds.height > 8, candidate.bounds.height < 96 {
+            return true
+        }
+        let name = String(describing: type(of: candidate))
+        return name.contains("Button") || name.contains("Transport") || name.contains("Playback")
+            || name.contains("Scrubber") || name.contains("Volume") || name.contains("ControlBar")
+    }
+
+    private func isVideoSurface(_ candidate: UIView) -> Bool {
+        if candidate.layer is AVPlayerLayer { return true }
+        if candidate.layer.sublayers?.contains(where: { $0 is AVPlayerLayer }) == true { return true }
+        let name = String(describing: type(of: candidate))
+        return name.contains("PlayerLayer") || name.contains("VideoLayer")
+    }
+
+    private func rotateContent() {
+        ButtonHaptics.shared.play()
+        quarterTurns = (quarterTurns + 1) % 4
+        zoom = 1
+        pan = .zero
+        applyViewport()
+    }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer is UIPanGestureRecognizer else { return true }
+        guard zoom > 1.01 else { return false }
+        let transportTop = view.bounds.height - view.safeAreaInsets.bottom - 72
+        return gestureRecognizer.location(in: view).y < transportTop
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        let isZoom = gestureRecognizer is UIPinchGestureRecognizer || gestureRecognizer is UIPanGestureRecognizer
+        let otherIsZoom = other is UIPinchGestureRecognizer || other is UIPanGestureRecognizer
+        return isZoom && otherIsZoom
+    }
+
+    @objc private func pinch(_ gesture: UIPinchGestureRecognizer) {
+        if gesture.state == .began { pinchStartZoom = zoom }
+        guard gesture.state == .began || gesture.state == .changed else { return }
+        zoom = min(6, max(1, pinchStartZoom * gesture.scale))
+        if zoom <= 1 { pan = .zero }
+        pan = clampedPan(pan)
+        applyViewport()
+    }
+
+    @objc private func pan(_ gesture: UIPanGestureRecognizer) {
+        if gesture.state == .began { panStart = pan }
+        guard gesture.state == .began || gesture.state == .changed else { return }
+        let translation = gesture.translation(in: view)
+        pan = clampedPan(CGPoint(x: panStart.x + translation.x, y: panStart.y + translation.y))
+        applyViewport()
+    }
+
+    @objc private func doubleTap(_ gesture: UITapGestureRecognizer) {
+        if zoom > 1 {
+            zoom = 1
+            pan = .zero
+        } else {
+            zoom = 3
+            let point = gesture.location(in: view)
+            let center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+            pan = clampedPan(CGPoint(x: (center.x - point.x) * zoom, y: (center.y - point.y) * zoom))
+        }
+        applyViewport()
+    }
+
+    private func observePresentationSize() {
+        sizeObservation = player?.currentItem?.observe(\.presentationSize, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.applyViewport() }
+        }
+    }
+
+    private func applyViewport() {
+        let layer = videoLayer ?? playerLayer(in: view.layer)
+        videoLayer = layer
+        let full = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let resting = quarterTurns == 0 && zoom <= 1.01 && pan == .zero
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if quarterTurns == 0 {
+            hideFittedVideo()
+            if layerTakenOver {
+                videoGravity = .resizeAspect
+                layer?.setAffineTransform(.identity)
+                layer?.frame = view.bounds
+                layerTakenOver = false
+            }
+            if resting {
+                layer?.setAffineTransform(.identity)
+            } else {
+                layer?.setAffineTransform(CGAffineTransform(scaleX: zoom, y: zoom)
+                    .translatedBy(x: pan.x / zoom, y: pan.y / zoom))
+            }
+        } else {
+            showFittedVideo()
+        }
+        CATransaction.commit()
+        let viewport = (zoom <= 1.01 && pan == .zero) ? full : visibleNormalizedRect()
+        let camera = (UIApplication.shared.delegate as? AppDelegate)?.cameraController
+        camera?.updateLibraryVideoRotation(quarterTurns)
+        camera?.updateLibraryVideoViewport(viewport)
+    }
+
+    /// The player controller resets its own layer to the full view on every layout. A rotation
+    /// applied there gets stretched. This view sits in the content overlay, which the controller does not resize.
+    private func showFittedVideo() {
+        let nativeSize = player?.currentItem?.presentationSize ?? .zero
+        guard nativeSize.width > 1, nativeSize.height > 1, let overlay = contentOverlayView else { return }
+        if fittedVideo.superview !== overlay {
+            overlay.addSubview(fittedVideo)
+        }
+        overlay.backgroundColor = .black
+        overlay.clipsToBounds = true
+        fittedVideo.isHidden = false
+        fittedVideo.playerLayer.player = player
+        fittedVideo.playerLayer.videoGravity = .resizeAspect
+        let oriented = baseFitRect()
+        let scaled = CGSize(width: oriented.width * zoom, height: oriented.height * zoom)
+        let preRotation = quarterTurns % 2 == 1
+            ? CGSize(width: scaled.height, height: scaled.width)
+            : scaled
+        let center = CGPoint(x: view.bounds.midX + pan.x, y: view.bounds.midY + pan.y)
+        UIView.performWithoutAnimation {
+            fittedVideo.transform = .identity
+            fittedVideo.bounds = CGRect(origin: .zero, size: preRotation)
+            fittedVideo.center = overlay.convert(center, from: view)
+            fittedVideo.transform = CGAffineTransform(rotationAngle: CGFloat(quarterTurns) * .pi / 2)
+        }
+        setSystemVideoHidden(true)
+        view.bringSubviewToFront(closeButton)
+        view.bringSubviewToFront(rotateButton)
+    }
+
+    private func hideFittedVideo() {
+        fittedVideo.isHidden = true
+        fittedVideo.playerLayer.player = nil
+        fittedVideo.transform = .identity
+        contentOverlayView?.backgroundColor = .clear
+        setSystemVideoHidden(false)
+    }
+
+    private func setSystemVideoHidden(_ hidden: Bool) {
+        guard let system = videoLayer, system !== view.layer else { return }
+        if hidden {
+            system.opacity = 0
+            systemVideoHidden = true
+        } else if systemVideoHidden {
+            system.opacity = 1
+            systemVideoHidden = false
+        }
+    }
+
+    private func playerLayer(in layer: CALayer) -> AVPlayerLayer? {
+        if let playerLayer = layer as? AVPlayerLayer { return playerLayer }
+        for child in layer.sublayers ?? [] {
+            if let found = playerLayer(in: child) { return found }
+        }
+        return nil
+    }
+
+    private func baseFitRect() -> CGRect {
+        let viewSize = view.bounds.size
+        let native = player?.currentItem?.presentationSize ?? .zero
+        let video = quarterTurns % 2 == 1 ? CGSize(width: native.height, height: native.width) : native
+        guard video.width > 0, video.height > 0, viewSize.width > 0, viewSize.height > 0 else { return view.bounds }
+        let scale = min(viewSize.width / video.width, viewSize.height / video.height)
+        let size = CGSize(width: video.width * scale, height: video.height * scale)
+        return CGRect(x: (viewSize.width - size.width) / 2, y: (viewSize.height - size.height) / 2,
+                      width: size.width, height: size.height)
+    }
+
+    private func clampedPan(_ proposed: CGPoint) -> CGPoint {
+        let viewSize = view.bounds.size
+        let base = baseFitRect()
+        let z = max(zoom, 1)
+        let center = CGPoint(x: viewSize.width / 2, y: viewSize.height / 2)
+        var result = proposed
+        let width = base.width * z
+        if width <= viewSize.width + 0.5 {
+            result.x = 0
+        } else {
+            let origin = center.x - (center.x - base.minX) * z
+            result.x = min(max(proposed.x, viewSize.width - width - origin), -origin)
+        }
+        let height = base.height * z
+        if height <= viewSize.height + 0.5 {
+            result.y = 0
+        } else {
+            let origin = center.y - (center.y - base.minY) * z
+            result.y = min(max(proposed.y, viewSize.height - height - origin), -origin)
+        }
+        return result
+    }
+
+    private func visibleNormalizedRect() -> CGRect {
+        let full = CGRect(x: 0, y: 0, width: 1, height: 1)
+        let viewSize = view.bounds.size
+        let video = player?.currentItem?.presentationSize ?? .zero
+        guard video.width > 0, video.height > 0, viewSize.width > 0, viewSize.height > 0 else { return full }
+        let base = baseFitRect()
+        let z = max(zoom, 1)
+        let center = CGPoint(x: viewSize.width / 2, y: viewSize.height / 2)
+        let zoomed = CGRect(
+            x: center.x - (center.x - base.minX) * z + pan.x,
+            y: center.y - (center.y - base.minY) * z + pan.y,
+            width: base.width * z,
+            height: base.height * z
+        )
+        let visible = CGRect(origin: .zero, size: viewSize).intersection(zoomed)
+        guard !visible.isNull, zoomed.width > 0, zoomed.height > 0 else { return full }
+        return CGRect(
+            x: (visible.minX - zoomed.minX) / zoomed.width,
+            y: (visible.minY - zoomed.minY) / zoomed.height,
+            width: visible.width / zoomed.width,
+            height: visible.height / zoomed.height
+        )
+    }
+}
+
 private final class PhotoViewController: UIViewController, UIScrollViewDelegate {
     private let url: URL
+    var isReadyToPage: Bool { scrollView.zoomScale <= 1.01 }
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
+    private let closeButton = UIButton()
+    private let rotateButton = UIButton()
     private var imageTask: Task<Void, Never>?
     private var imageViewportSize: CGSize = .zero
+    private var sourceImage: UIImage?
+    private var quarterTurns = 0
+    private var chromeVisible = true
+    private var hideChromeWork: DispatchWorkItem?
 
     init(url: URL) {
         self.url = url
@@ -956,42 +1691,31 @@ private final class PhotoViewController: UIViewController, UIScrollViewDelegate 
         scrollView.contentInsetAdjustmentBehavior = .never
         scrollView.showsHorizontalScrollIndicator = false
         scrollView.showsVerticalScrollIndicator = false
+        scrollView.isScrollEnabled = false
         scrollView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(scrollView)
         imageView.contentMode = .scaleAspectFit
         scrollView.addSubview(imageView)
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(toggleZoom(_:)))
         doubleTap.numberOfTapsRequired = 2
+        let singleTap = UITapGestureRecognizer(target: self, action: #selector(toggleChrome))
+        singleTap.require(toFail: doubleTap)
         scrollView.addGestureRecognizer(doubleTap)
-        var config = UIButton.Configuration.glass()
-        config.image = UIImage(systemName: "xmark")
-        config.cornerStyle = .capsule
-        let close = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
-            ButtonHaptics.shared.play()
-            self?.closeAppOverlay()
-        })
-        close.accessibilityLabel = "Закрыть"
-        close.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(close)
+        scrollView.addGestureRecognizer(singleTap)
+        configureChrome()
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.topAnchor),
             scrollView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 12),
-            close.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            close.widthAnchor.constraint(equalToConstant: 44),
-            close.heightAnchor.constraint(equalToConstant: 44)
+            scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
+        scheduleHideChrome()
         imageTask = Task { [weak self, url] in
             let image = await Task.detached { MediaImage.load(url, maximumDimension: 4096) }.value
             guard !Task.isCancelled, let self else { return }
             if let image {
-                imageView.image = image
-                imageViewportSize = .zero
-                view.setNeedsLayout()
-                guard viewIfLoaded?.window != nil else { return }
-                (UIApplication.shared.delegate as? AppDelegate)?.cameraController?.showLibraryPhotoOnTV(image)
+                sourceImage = image
+                showRotatedImage()
             } else {
                 let alert = AppAlertController(title: "Не удалось открыть фото", message: nil)
                 alert.addAction(AppAlertAction(title: "Закрыть", style: .default) { [weak self] _ in
@@ -1005,6 +1729,8 @@ private final class PhotoViewController: UIViewController, UIScrollViewDelegate 
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        view.bringSubviewToFront(closeButton)
+        view.bringSubviewToFront(rotateButton)
         LayoutDiagnostics.view(view, label: "ImageViewer.root")
         LayoutDiagnostics.view(scrollView, label: "ImageViewer.scroll")
         LayoutDiagnostics.view(imageView, label: "ImageViewer.image")
@@ -1018,15 +1744,156 @@ private final class PhotoViewController: UIViewController, UIScrollViewDelegate 
         imageView.frame = CGRect(origin: .zero, size: size)
         scrollView.contentSize = size
         centerImage()
-        scrollView.contentOffset = CGPoint(x: -scrollView.contentInset.left, y: -scrollView.contentInset.top)
+        scrollView.contentOffset = CGPoint(
+            x: max(0, (size.width - viewport.width) / 2) - scrollView.contentInset.left,
+            y: max(0, (size.height - viewport.height) / 2) - scrollView.contentInset.top
+        )
+        scrollView.isScrollEnabled = false
+    }
+
+    func showPagedImage(_ image: UIImage) {
+        imageTask?.cancel()
+        quarterTurns = 0
+        sourceImage = image
+        scrollView.setZoomScale(1, animated: false)
+        scrollView.isScrollEnabled = false
+        showRotatedImage()
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? {
         imageView.image == nil ? nil : imageView
     }
 
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        publishViewport()
+    }
+
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
+        let zoomed = scrollView.zoomScale > 1.01
+        scrollView.isScrollEnabled = zoomed
         centerImage()
+        if !zoomed {
+            scrollView.contentOffset = CGPoint(
+                x: max(0, (imageView.frame.width - scrollView.bounds.width) / 2) - scrollView.contentInset.left,
+                y: max(0, (imageView.frame.height - scrollView.bounds.height) / 2) - scrollView.contentInset.top
+            )
+        }
+        publishViewport()
+    }
+
+    private func publishViewport() {
+        guard let image = imageView.image, imageView.frame.width > 0, imageView.frame.height > 0 else { return }
+        let visible = CGRect(origin: scrollView.contentOffset, size: scrollView.bounds.size)
+        let intersection = visible.intersection(imageView.frame)
+        guard !intersection.isNull else { return }
+        let normalized = CGRect(
+            x: (intersection.minX - imageView.frame.minX) / imageView.frame.width,
+            y: (intersection.minY - imageView.frame.minY) / imageView.frame.height,
+            width: intersection.width / imageView.frame.width,
+            height: intersection.height / imageView.frame.height
+        )
+        (UIApplication.shared.delegate as? AppDelegate)?.cameraController?.updateLibraryPhotoViewport(normalized)
+    }
+
+    private func configureChrome() {
+        var closeConfiguration = UIButton.Configuration.glass()
+        closeConfiguration.image = UIImage(systemName: "xmark")
+        closeConfiguration.cornerStyle = .capsule
+        closeButton.configuration = closeConfiguration
+        closeButton.accessibilityLabel = "Закрыть"
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        closeButton.addAction(UIAction { [weak self] _ in
+            ButtonHaptics.shared.play()
+            self?.closeAppOverlay()
+        }, for: .touchUpInside)
+
+        var rotateConfiguration = UIButton.Configuration.glass()
+        rotateConfiguration.image = UIImage(systemName: "rotate.right")
+        rotateConfiguration.cornerStyle = .capsule
+        rotateButton.configuration = rotateConfiguration
+        rotateButton.accessibilityLabel = "Повернуть"
+        rotateButton.translatesAutoresizingMaskIntoConstraints = false
+        rotateButton.addAction(UIAction { [weak self] _ in self?.rotateContent() }, for: .touchUpInside)
+
+        view.addSubview(closeButton)
+        view.addSubview(rotateButton)
+        NSLayoutConstraint.activate([
+            closeButton.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
+            closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            closeButton.widthAnchor.constraint(equalToConstant: 44),
+            closeButton.heightAnchor.constraint(equalToConstant: 44),
+            rotateButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            rotateButton.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 12),
+            rotateButton.widthAnchor.constraint(equalToConstant: 44),
+            rotateButton.heightAnchor.constraint(equalToConstant: 44)
+        ])
+    }
+
+    private func rotateContent() {
+        ButtonHaptics.shared.play()
+        quarterTurns = (quarterTurns + 1) % 4
+        showRotatedImage()
+        setChrome(visible: true)
+    }
+
+    private func showRotatedImage() {
+        guard let sourceImage else { return }
+        let shown = Self.rotated(sourceImage, quarters: quarterTurns)
+        imageView.image = shown
+        imageViewportSize = .zero
+        scrollView.setZoomScale(1, animated: false)
+        view.setNeedsLayout()
+        guard viewIfLoaded?.window != nil else { return }
+        (UIApplication.shared.delegate as? AppDelegate)?.cameraController?.showLibraryPhotoOnTV(shown)
+    }
+
+    private static func rotated(_ image: UIImage, quarters: Int) -> UIImage {
+        let turns = ((quarters % 4) + 4) % 4
+        guard turns != 0 else { return image }
+        let swaps = turns % 2 == 1
+        let size = CGSize(width: swaps ? image.size.height : image.size.width,
+                          height: swaps ? image.size.width : image.size.height)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = image.scale
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let cg = context.cgContext
+            switch turns {
+            case 1:
+                cg.translateBy(x: size.width, y: 0)
+                cg.rotate(by: .pi / 2)
+            case 2:
+                cg.translateBy(x: size.width, y: size.height)
+                cg.rotate(by: .pi)
+            default:
+                cg.translateBy(x: 0, y: size.height)
+                cg.rotate(by: -.pi / 2)
+            }
+            image.draw(in: CGRect(origin: .zero, size: image.size))
+        }
+    }
+
+    @objc private func toggleChrome() {
+        setChrome(visible: !chromeVisible)
+    }
+
+    private func setChrome(visible: Bool) {
+        chromeVisible = visible
+        hideChromeWork?.cancel()
+        UIView.animate(withDuration: 0.2) {
+            self.closeButton.alpha = visible ? 1 : 0
+            self.rotateButton.alpha = visible ? 1 : 0
+        }
+        closeButton.isUserInteractionEnabled = visible
+        rotateButton.isUserInteractionEnabled = visible
+        if visible { scheduleHideChrome() }
+    }
+
+    private func scheduleHideChrome() {
+        hideChromeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.setChrome(visible: false) }
+        hideChromeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3, execute: work)
     }
 
     private func centerImage() {
@@ -1050,6 +1917,7 @@ private final class PhotoViewController: UIViewController, UIScrollViewDelegate 
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
+        hideChromeWork?.cancel()
         imageTask?.cancel()
         (UIApplication.shared.delegate as? AppDelegate)?.cameraController?.clearLibraryMediaOnTV()
     }

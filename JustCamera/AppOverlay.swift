@@ -10,12 +10,12 @@ extension UIViewController {
         return nil
     }
 
-    func showAppOverlay(_ controller: UIViewController) {
-        cameraRoot?.showOverlay(controller)
+    func showAppOverlay(_ controller: UIViewController, animated: Bool = true) {
+        cameraRoot?.showOverlay(controller, animated: animated)
     }
 
-    func closeAppOverlay(completion: (() -> Void)? = nil) {
-        (parent as? ViewController)?.closeOverlay(self, completion: completion)
+    func closeAppOverlay(animated: Bool = true, completion: (() -> Void)? = nil) {
+        (parent as? ViewController)?.closeOverlay(self, animated: animated, completion: completion)
     }
 }
 

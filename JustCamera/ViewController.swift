@@ -42,11 +42,13 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     private var overlays: [UIViewController] = []
     private var closingOverlays: Set<ObjectIdentifier> = []
     private var videoController: AVPlayerViewController?
-    private var videoCloseButton: UIButton?
     private var onVideoClosed: (() -> Void)?
     private var isLibraryTransitioning = false
     private weak var tvSurface: CameraDisplayView?
     private var tvPhotoImage: UIImage?
+    private var tvPhotoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
+    private var tvVideoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
+    private var tvVideoQuarterTurns = 0
     private weak var tvPlayer: AVPlayer?
     private var savedOverscan: UIScreen.OverscanCompensation?
     // Accessed only on videoOutputQueue.
@@ -75,6 +77,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     private var recordingAdaptor: AVAssetWriterInputPixelBufferAdaptor?
     // Read and written on videoOutputQueue so each frame gets its own angle.
     private var recordingRotation: CGFloat = 0
+    // Width / height of the on-screen preview. The saved frame uses this aspect so it keeps the full screen width.
+    private var recordingPixelAspect: CGFloat = 16.0 / 9.0
     private var currentZoom: ZoomLevel = .defaultZoom
 
     override func viewDidLoad() {
@@ -114,6 +118,10 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             dy: -videoView.bounds.height * 0.01
         )
         CATransaction.commit()
+        let size = videoView.bounds.size
+        guard size.width > 1, size.height > 1 else { return }
+        let aspect = size.width / size.height
+        videoOutputQueue.async { self.recordingPixelAspect = aspect }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -200,34 +208,37 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         }
     }
 
-    func showOverlay(_ controller: UIViewController) {
+    func showOverlay(_ controller: UIViewController, animated: Bool = true) {
         guard let window = view.window else { return }
         overlays.append(controller)
         addChild(controller)
-        controller.beginAppearanceTransition(true, animated: true)
+        controller.beginAppearanceTransition(true, animated: animated)
         controller.view.frame = view.convert(window.screen.bounds, from: window.screen.coordinateSpace)
         controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         controller.view.accessibilityViewIsModal = true
         view.addSubview(controller.view)
         view.accessibilityElements = [controller.view as Any]
-        controller.view.alpha = 0
-        UIView.animate(withDuration: 0.2) {
-            controller.view.alpha = 1
-        } completion: { _ in
+        let finish = {
             controller.didMove(toParent: self)
             controller.endAppearanceTransition()
         }
+        if animated {
+            controller.view.alpha = 0
+            UIView.animate(withDuration: 0.2, animations: { controller.view.alpha = 1 }, completion: { _ in finish() })
+        } else {
+            controller.view.alpha = 1
+            finish()
+        }
     }
 
-    func closeOverlay(_ controller: UIViewController, completion: (() -> Void)? = nil) {
+    func closeOverlay(_ controller: UIViewController, animated: Bool = true, completion: (() -> Void)? = nil) {
         let identifier = ObjectIdentifier(controller)
         guard overlays.last === controller, !closingOverlays.contains(identifier) else { return }
         closingOverlays.insert(identifier)
         controller.willMove(toParent: nil)
-        controller.beginAppearanceTransition(false, animated: true)
-        UIView.animate(withDuration: 0.2) {
-            controller.view.alpha = 0
-        } completion: { _ in
+        controller.beginAppearanceTransition(false, animated: animated)
+        let finish = {
+            controller.view.transform = .identity
             controller.view.removeFromSuperview()
             controller.endAppearanceTransition()
             controller.removeFromParent()
@@ -235,17 +246,23 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             self.closingOverlays.remove(identifier)
             if let top = self.overlays.last {
                 self.view.accessibilityElements = [top.view as Any]
-            } else if let player = self.videoController, let close = self.videoCloseButton {
-                self.view.accessibilityElements = [player.view as Any, close]
+            } else if let player = self.videoController {
+                self.view.accessibilityElements = [player.view as Any]
             } else {
                 self.view.accessibilityElements = nil
             }
             completion?()
         }
+        if animated {
+            UIView.animate(withDuration: 0.2, animations: { controller.view.alpha = 0 }, completion: { _ in finish() })
+        } else {
+            finish()
+        }
     }
 
-    func showLibraryVideo(_ controller: AVPlayerViewController, onClose: @escaping () -> Void) -> Bool {
-        guard let library = libraryController, videoController == nil, overlays.isEmpty,
+    func showLibraryVideo(_ controller: AVPlayerViewController, onClose: @escaping () -> Void,
+                          animated: Bool = true, coveringOverlays: Bool = false) -> Bool {
+        guard let library = libraryController, videoController == nil, coveringOverlays || overlays.isEmpty,
               !isLibraryTransitioning, let window = view.window else { return false }
         isLibraryTransitioning = true
         videoController = controller
@@ -255,36 +272,19 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         library.endAppearanceTransition()
 
         addChild(controller)
-        controller.beginAppearanceTransition(true, animated: true)
+        controller.beginAppearanceTransition(true, animated: animated)
         controller.view.frame = view.convert(window.screen.bounds, from: window.screen.coordinateSpace)
         controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(controller.view)
-        var configuration = UIButton.Configuration.glass()
-        configuration.image = UIImage(systemName: "xmark")
-        configuration.cornerStyle = .capsule
-        let close = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
-            ButtonHaptics.shared.play()
-            self?.closeLibraryVideo()
-        })
-        close.accessibilityLabel = "Закрыть видео"
-        close.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(close)
-        view.accessibilityElements = [controller.view as Any, close]
-        NSLayoutConstraint.activate([
-            close.topAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.topAnchor, constant: 12),
-            close.leadingAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            close.widthAnchor.constraint(equalToConstant: 44),
-            close.heightAnchor.constraint(equalToConstant: 44)
-        ])
-        videoCloseButton = close
+        view.accessibilityElements = [controller.view as Any]
+        if let libraryPlayer = controller as? LibraryPlayerViewController {
+            libraryPlayer.onClose = { [weak self] in self?.closeLibraryVideo() }
+        }
         if let player = controller.player {
             showLibraryVideoOnTV(player)
         }
         controller.view.layoutIfNeeded()
-        controller.view.alpha = 0
-        UIView.animate(withDuration: 0.2) {
-            controller.view.alpha = 1
-        } completion: { _ in
+        let finish = {
             controller.didMove(toParent: self)
             controller.endAppearanceTransition()
             self.isLibraryTransitioning = false
@@ -292,21 +292,25 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             LayoutDiagnostics.view(controller.view, label: "Player.onCameraRoot")
             LayoutDiagnostics.player(controller)
         }
+        if animated {
+            controller.view.alpha = 0
+            UIView.animate(withDuration: 0.2, animations: { controller.view.alpha = 1 }, completion: { _ in finish() })
+        } else {
+            controller.view.alpha = 1
+            finish()
+        }
         return true
     }
 
-    private func closeLibraryVideo() {
+    func closeLibraryVideo(animated: Bool = true) {
         guard let controller = videoController, !isLibraryTransitioning else { return }
         isLibraryTransitioning = true
         controller.player?.pause()
         controller.willMove(toParent: nil)
-        controller.beginAppearanceTransition(false, animated: true)
-        UIView.animate(withDuration: 0.2) {
-            controller.view.alpha = 0
-        } completion: { _ in
-            self.videoCloseButton?.removeFromSuperview()
-            self.videoCloseButton = nil
+        controller.beginAppearanceTransition(false, animated: animated)
+        let finish = {
             self.view.accessibilityElements = nil
+            controller.view.transform = .identity
             controller.view.removeFromSuperview()
             controller.endAppearanceTransition()
             controller.removeFromParent()
@@ -319,6 +323,11 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             self.libraryController?.view.isHidden = false
             self.libraryController?.endAppearanceTransition()
             self.isLibraryTransitioning = false
+        }
+        if animated {
+            UIView.animate(withDuration: 0.2, animations: { controller.view.alpha = 0 }, completion: { _ in finish() })
+        } else {
+            finish()
         }
     }
 
@@ -774,7 +783,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         showOverlay(alert)
     }
 
-    private func setupWriterIfNeeded(with videoBuffer: CMSampleBuffer) {
+    private func setupWriterIfNeeded(with videoBuffer: CMSampleBuffer, previewAspect: CGFloat, rotationRadians: CGFloat) {
         guard assetWriter == nil, let outputURL else { return }
 
         do {
@@ -782,8 +791,18 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
             let format = CMSampleBufferGetFormatDescription(videoBuffer)!
             let dimensions = CMVideoFormatDescriptionGetDimensions(format)
-            let width = Int(max(dimensions.width, dimensions.height))
-            let height = Int(min(dimensions.width, dimensions.height))
+            let swapsAxes = abs(Int((rotationRadians / (.pi / 2)).rounded())) % 2 == 1
+            let orientedWidth = CGFloat(swapsAxes ? dimensions.height : dimensions.width)
+            let orientedHeight = CGFloat(swapsAxes ? dimensions.width : dimensions.height)
+            let aspect = max(previewAspect, 0.01)
+            var width = Int(orientedWidth.rounded())
+            var height = Int((CGFloat(width) / aspect).rounded())
+            if CGFloat(height) > orientedHeight {
+                height = Int(orientedHeight.rounded())
+                width = Int((CGFloat(height) * aspect).rounded())
+            }
+            width = max(2, width & ~1)
+            height = max(2, height & ~1)
 
             let videoSettings: [String: Any] = [
                 AVVideoCodecKey: AVVideoCodecType.h264,
@@ -794,7 +813,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
                     AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
                 ]
             ]
-            print(">>> dimensions.width: \(dimensions.width), dimensions.height: \(dimensions.height)")
             let vInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
             vInput.expectsMediaDataInRealTime = true
             let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vInput, sourcePixelBufferAttributes: [
@@ -828,9 +846,10 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     private func handleVideo(_ sampleBuffer: CMSampleBuffer) {
         let radians = -recordingRotation * .pi / 180 // Core Image uses a bottom-left origin.
+        let previewAspect = recordingPixelAspect
         writerQueue.sync {
             guard isRecording else { return }
-            setupWriterIfNeeded(with: sampleBuffer)
+            setupWriterIfNeeded(with: sampleBuffer, previewAspect: previewAspect, rotationRadians: radians)
             guard let writer = self.assetWriter,
                   let input = self.videoInput else { return }
 
@@ -905,18 +924,42 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     func showLibraryPhotoOnTV(_ image: UIImage) {
         tvPhotoImage = image
+        tvPhotoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
         tvPlayer = nil
         presentLibraryMediaOnTV()
     }
 
+    func updateLibraryPhotoViewport(_ normalized: CGRect) {
+        guard tvPhotoImage != nil else { return }
+        tvPhotoViewport = normalized
+        tvSurface?.setPhotoViewport(normalized)
+    }
+
     func showLibraryVideoOnTV(_ player: AVPlayer) {
         tvPlayer = player
+        tvVideoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
+        tvVideoQuarterTurns = 0
         tvPhotoImage = nil
         presentLibraryMediaOnTV()
     }
 
+    func updateLibraryVideoViewport(_ normalized: CGRect) {
+        guard tvPlayer != nil else { return }
+        tvVideoViewport = normalized
+        tvSurface?.setVideoViewport(normalized)
+    }
+
+    func updateLibraryVideoRotation(_ quarterTurns: Int) {
+        guard tvPlayer != nil else { return }
+        tvVideoQuarterTurns = quarterTurns
+        tvSurface?.setVideoRotation(quarterTurns)
+    }
+
     func clearLibraryMediaOnTV() {
         tvPhotoImage = nil
+        tvPhotoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
+        tvVideoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
+        tvVideoQuarterTurns = 0
         tvPlayer = nil
         restoreTVOverscan()
         videoOutputQueue.sync { self.tvShowsLibraryMedia = false }
@@ -944,8 +987,11 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         }
         if let tvPhotoImage {
             tvSurface.showPhoto(tvPhotoImage)
+            tvSurface.setPhotoViewport(tvPhotoViewport)
         } else if let tvPlayer {
             tvSurface.showVideo(tvPlayer)
+            tvSurface.setVideoRotation(tvVideoQuarterTurns)
+            tvSurface.setVideoViewport(tvVideoViewport)
         }
     }
 
