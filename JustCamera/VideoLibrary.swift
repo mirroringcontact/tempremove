@@ -15,8 +15,31 @@ struct SavedMedia: Sendable {
     }
 }
 
+enum LibraryUser {
+    case owner
+    case guest
+
+    var storageName: String {
+        switch self {
+        case .owner: return "owner"
+        case .guest: return "guest"
+        }
+    }
+}
+
 enum VideoLibrary {
     static let didChange = Notification.Name("VideoLibraryDidChange")
+    private static let accountKey = "library.account"
+    private static let lock = NSLock()
+    private static var signedInAccount = UserDefaults.standard.string(forKey: accountKey) ?? LibraryUser.owner.storageName
+    private static var didMigrateLegacyLibrary = false
+
+    static func signIn(_ user: LibraryUser) {
+        lock.lock()
+        signedInAccount = user.storageName
+        lock.unlock()
+        UserDefaults.standard.set(user.storageName, forKey: accountKey)
+    }
 
     private static func directory(_ name: String) throws -> URL {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
@@ -26,18 +49,45 @@ enum VideoLibrary {
         return url
     }
 
+    private static func libraryDirectory() throws -> URL {
+        lock.lock()
+        let account = signedInAccount
+        let shouldMigrate = !didMigrateLegacyLibrary
+        if shouldMigrate { didMigrateLegacyLibrary = true }
+        lock.unlock()
+        if shouldMigrate { try migrateLegacyLibrary() }
+        let folder = try directory("Accounts").appendingPathComponent(account, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
+    /// Files saved before accounts existed belong to the owner.
+    private static func migrateLegacyLibrary() throws {
+        let legacy = try directory("Videos")
+        let owner = try directory("Accounts").appendingPathComponent(LibraryUser.owner.storageName, isDirectory: true)
+        try FileManager.default.createDirectory(at: owner, withIntermediateDirectories: true)
+        let files = try FileManager.default.contentsOfDirectory(at: legacy, includingPropertiesForKeys: [.isRegularFileKey])
+        for file in files {
+            let values = try file.resourceValues(forKeys: [.isRegularFileKey])
+            guard values.isRegularFile == true else { continue }
+            let destination = owner.appendingPathComponent(file.lastPathComponent)
+            if FileManager.default.fileExists(atPath: destination.path) { continue }
+            try FileManager.default.moveItem(at: file, to: destination)
+        }
+    }
+
     static func recordingURL() throws -> URL {
         try directory("RecordingStaging").appendingPathComponent(UUID().uuidString + ".mp4")
     }
 
     static func save(_ source: URL) throws {
-        let destination = try directory("Videos").appendingPathComponent(source.lastPathComponent)
+        let destination = try libraryDirectory().appendingPathComponent(source.lastPathComponent)
         try FileManager.default.moveItem(at: source, to: destination)
         DispatchQueue.main.async { NotificationCenter.default.post(name: didChange, object: nil) }
     }
 
     static func videos() throws -> [SavedMedia] {
-        try FileManager.default.contentsOfDirectory(at: directory("Videos"),
+        try FileManager.default.contentsOfDirectory(at: libraryDirectory(),
                                                     includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey])
             .filter { url in
                 guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
@@ -63,7 +113,7 @@ enum VideoLibrary {
         let ext = type?.preferredFilenameExtension ?? URL(fileURLWithPath: resource.originalFilename).pathExtension
         let filename = UUID().uuidString + "." + ext
         let staging = try directory("RecordingStaging").appendingPathComponent(filename)
-        let destination = try directory("Videos").appendingPathComponent(filename)
+        let destination = try libraryDirectory().appendingPathComponent(filename)
         let progress = Progress(totalUnitCount: 1000)
         reportProgress(progress)
         let options = PHAssetResourceRequestOptions()
@@ -107,7 +157,7 @@ enum VideoLibrary {
                         ? (UTType(type)?.preferredFilenameExtension ?? "dat")
                         : url.pathExtension
                     let filename = UUID().uuidString + "." + ext
-                    let destination = try directory("Videos").appendingPathComponent(filename)
+                    let destination = try libraryDirectory().appendingPathComponent(filename)
                     try FileManager.default.copyItem(at: url, to: destination)
                     let added = Date()
                     try FileManager.default.setAttributes([.creationDate: added, .modificationDate: added],
@@ -193,10 +243,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     private var dragSelectsVideos = true
     private var autoScrollTimer: Timer?
     private lazy var selectionPan = UIPanGestureRecognizer(target: self, action: #selector(dragSelection(_:)))
-    private let showsContents: Bool
 
-    init(showsContents: Bool) {
-        self.showsContents = showsContents
+    init() {
         let layout = UICollectionViewFlowLayout()
         layout.minimumInteritemSpacing = 2
         layout.minimumLineSpacing = 2
@@ -387,7 +435,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func applyItems(_ items: [SavedMedia]) {
-        let items = showsContents ? items : []
         guard !isApplyingItems else {
             // Keep the latest library state while the previous insertion is animating.
             pendingItems = items

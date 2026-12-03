@@ -1,7 +1,7 @@
 import UIKit
 
 final class LibraryPasswordController: UIViewController {
-    var onSubmit: ((Bool) -> Void)?
+    var onSubmit: ((LibraryUser) -> Void)?
     var onCancel: (() -> Void)?
     private var entry = ""
     private var didFinish = false
@@ -24,7 +24,7 @@ final class LibraryPasswordController: UIViewController {
         closeConfiguration.baseForegroundColor = .white
         let close = UIButton(configuration: closeConfiguration, primaryAction: UIAction { [weak self] _ in
             ButtonHaptics.shared.play()
-            self?.finish(showsContents: nil)
+            self?.finish(user: nil)
         })
         close.accessibilityLabel = "Закрыть"
         close.translatesAutoresizingMaskIntoConstraints = false
@@ -154,9 +154,9 @@ final class LibraryPasswordController: UIViewController {
         updateDots()
         guard entry.count == 4 else { return }
         if entry == "1301" {
-            dismissKeypad(showsContents: true)
+            dismissKeypad(user: .owner)
         } else if entry == "7447" {
-            dismissKeypad(showsContents: false)
+            dismissKeypad(user: .guest)
         } else {
             rejectEntry()
         }
@@ -199,28 +199,28 @@ final class LibraryPasswordController: UIViewController {
         }
     }
 
-    private func dismissKeypad(showsContents: Bool) {
+    private func dismissKeypad(user: LibraryUser) {
         guard !didFinish else { return }
         didFinish = true
         UIView.animate(withDuration: 0.34, delay: 0.14, options: [.curveEaseIn]) {
             self.keypad.transform = CGAffineTransform(translationX: 0, y: self.keypadDistance)
         } completion: { _ in
-            self.close(showsContents: showsContents)
+            self.close(user: user)
         }
     }
 
-    private func finish(showsContents: Bool?) {
+    private func finish(user: LibraryUser?) {
         guard !didFinish else { return }
         didFinish = true
-        close(showsContents: showsContents)
+        close(user: user)
     }
 
-    private func close(showsContents: Bool?) {
+    private func close(user: LibraryUser?) {
         let submit = onSubmit
         let cancel = onCancel
         closeAppOverlay {
-            if let showsContents {
-                submit?(showsContents)
+            if let user {
+                submit?(user)
             } else {
                 cancel?()
             }

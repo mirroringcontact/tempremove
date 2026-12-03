@@ -169,17 +169,18 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         }
         let password = LibraryPasswordController()
         password.onCancel = { [weak self] in self?.isAuthenticatingLibrary = false }
-        password.onSubmit = { [weak self] showsContents in
+        password.onSubmit = { [weak self] user in
+            VideoLibrary.signIn(user)
             self?.isAuthenticatingLibrary = false
-            self?.presentLibrary(showsContents: showsContents)
+            self?.presentLibrary()
         }
         showOverlay(password)
     }
 
-    private func presentLibrary(showsContents: Bool) {
+    private func presentLibrary() {
         guard libraryController == nil, !isLibraryTransitioning, overlays.isEmpty,
               let window = view.window else { return }
-        let library = VideoLibraryViewController(showsContents: showsContents)
+        let library = VideoLibraryViewController()
         library.onClose = { [weak self] in self?.closeLibrary() }
         libraryController = library
         isLibraryTransitioning = true
