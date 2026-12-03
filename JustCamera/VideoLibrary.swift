@@ -2,6 +2,7 @@ import UIKit
 import AVFoundation
 import AVKit
 import Photos
+import PhotosUI
 import UniformTypeIdentifiers
 import ImageIO
 
@@ -89,6 +90,37 @@ enum VideoLibrary {
         }
     }
 
+    /// The Photos fetch skips hidden items even when asked to include them. The picker can still hand over the file the user selected.
+    static func importProvider(_ provider: NSItemProvider,
+                               reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
+        let identifiers = provider.registeredTypeIdentifiers
+        let type = identifiers.first { UTType($0)?.conforms(to: .movie) == true }
+            ?? identifiers.first { UTType($0)?.conforms(to: .image) == true }
+            ?? identifiers.first
+        guard let type else { throw CocoaError(.fileReadUnknown) }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            let progress = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
+                do {
+                    if let error { throw error }
+                    guard let url else { throw CocoaError(.fileReadUnknown) }
+                    let ext = url.pathExtension.isEmpty
+                        ? (UTType(type)?.preferredFilenameExtension ?? "dat")
+                        : url.pathExtension
+                    let filename = UUID().uuidString + "." + ext
+                    let destination = try directory("Videos").appendingPathComponent(filename)
+                    try FileManager.default.copyItem(at: url, to: destination)
+                    let added = Date()
+                    try FileManager.default.setAttributes([.creationDate: added, .modificationDate: added],
+                                                          ofItemAtPath: destination.path)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+            reportProgress(progress)
+        }
+    }
+
     static func exportToHiddenPhotos(_ url: URL) async throws {
         try await exportToHiddenPhotos([url])
     }
@@ -110,7 +142,7 @@ enum VideoLibrary {
     }
 }
 
-final class VideoLibraryViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate {
+final class VideoLibraryViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate, PHPickerViewControllerDelegate {
     var onClose: (() -> Void)?
     private let collectionView: UICollectionView
     private let header = UIStackView()
@@ -951,9 +983,104 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     @objc private func importMedia() {
         guard !isImporting, !isPerformingAction else { return }
         ButtonHaptics.shared.play()
-        let picker = DeviceMediaPickerController()
-        picker.onImport = { [weak self] assets in self?.importAssets(assets) }
-        showAppOverlay(picker)
+        Task { [weak self] in
+            let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            guard let self else { return }
+            guard status == .authorized || status == .limited else {
+                showResult("Разрешите доступ к Фото в настройках")
+                return
+            }
+            var configuration = PHPickerConfiguration()
+            configuration.filter = .any(of: [.images, .videos])
+            configuration.selectionLimit = 0
+            configuration.preferredAssetRepresentationMode = .current
+            let picker = PHPickerViewController(configuration: configuration)
+            picker.delegate = self
+            present(picker, animated: true)
+        }
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        guard !results.isEmpty else { return }
+        importPickerResults(results)
+    }
+
+    private func assetsByIdentifier(_ identifiers: [String]) -> [String: PHAsset] {
+        guard !identifiers.isEmpty else { return [:] }
+        let options = PHFetchOptions()
+        options.includeHiddenAssets = true
+        var byIdentifier: [String: PHAsset] = [:]
+        PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: options).enumerateObjects { asset, _, _ in
+            byIdentifier[asset.localIdentifier] = asset
+        }
+        let missing = Set(identifiers.filter { byIdentifier[$0] == nil })
+        guard !missing.isEmpty else { return byIdentifier }
+        PHAssetCollection.fetchAssetCollections(with: .smartAlbum, subtype: .smartAlbumAllHidden, options: nil)
+            .enumerateObjects { collection, _, stop in
+                PHAsset.fetchAssets(in: collection, options: options).enumerateObjects { asset, _, _ in
+                    if missing.contains(asset.localIdentifier) {
+                        byIdentifier[asset.localIdentifier] = asset
+                    }
+                }
+                if missing.allSatisfy({ byIdentifier[$0] != nil }) { stop.pointee = true }
+            }
+        return byIdentifier
+    }
+
+    private func importPickerResults(_ results: [PHPickerResult]) {
+        guard !isImporting else { return }
+        isImporting = true
+        beginImportProgress(total: results.count)
+        updateSelectionControls()
+        let assets = assetsByIdentifier(results.compactMap(\.assetIdentifier))
+        importTask = Task { [weak self] in
+            var failures = 0
+            var firstError: String?
+            for (index, result) in results.enumerated() {
+                let file = index + 1
+                self?.importProgressObservation = nil
+                self?.importFileIndex = file
+                self?.showImportProgress(file: file, total: results.count)
+                let report: @Sendable (Progress) -> Void = { [weak self] progress in
+                    DispatchQueue.main.async {
+                        guard let self, self.isImporting, self.importFileIndex == file else { return }
+                        self.importProgressObservation = progress.observe(\.fractionCompleted, options: [.new]) { [weak self] progress, _ in
+                            DispatchQueue.main.async {
+                                self?.showImportProgress(file: file, total: results.count, progress: progress)
+                            }
+                        }
+                    }
+                }
+                do {
+                    if let identifier = result.assetIdentifier, let asset = assets[identifier] {
+                        do {
+                            try await VideoLibrary.importItem(from: asset, reportProgress: report)
+                        } catch {
+                            try await VideoLibrary.importProvider(result.itemProvider, reportProgress: report)
+                        }
+                    } else {
+                        try await VideoLibrary.importProvider(result.itemProvider, reportProgress: report)
+                    }
+                } catch {
+                    failures += 1
+                    if firstError == nil { firstError = error.localizedDescription }
+                }
+            }
+            guard let self else { return }
+            isImporting = false
+            importProgressObservation = nil
+            importSpinner.stopAnimating()
+            importStatus.isHidden = true
+            if failures < results.count {
+                NotificationCenter.default.post(name: VideoLibrary.didChange, object: nil)
+            }
+            updateSelectionControls()
+            if failures > 0 {
+                showResult("Не удалось импортировать файлы (\(failures)).\n" + (firstError ?? ""))
+            }
+            importTask = nil
+        }
     }
 
     private func showImportProgress(file: Int, total: Int, progress: Progress? = nil) {
@@ -975,50 +1102,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         importSpinner.startAnimating()
         view.setNeedsLayout()
         showImportProgress(file: 1, total: total)
-    }
-
-    private func importAssets(_ results: [PHAsset]) {
-        guard !results.isEmpty, !isImporting else { return }
-        isImporting = true
-        beginImportProgress(total: results.count)
-        updateSelectionControls()
-        importTask = Task { [weak self] in
-            var failures = 0
-            var firstError: String?
-            for (index, result) in results.enumerated() {
-                self?.importProgressObservation = nil
-                self?.importFileIndex = index + 1
-                self?.showImportProgress(file: index + 1, total: results.count)
-                do {
-                    try await VideoLibrary.importItem(from: result) { [weak self] progress in
-                        DispatchQueue.main.async {
-                            guard let self, self.isImporting, self.importFileIndex == index + 1 else { return }
-                            self.importProgressObservation = progress.observe(\.fractionCompleted, options: [.new]) { [weak self] progress, _ in
-                                DispatchQueue.main.async {
-                                    self?.showImportProgress(file: index + 1, total: results.count, progress: progress)
-                                }
-                            }
-                        }
-                    }
-                } catch {
-                    failures += 1
-                    if firstError == nil { firstError = error.localizedDescription }
-                }
-            }
-            guard let self else { return }
-            isImporting = false
-            importProgressObservation = nil
-            importSpinner.stopAnimating()
-            importStatus.isHidden = true
-            if failures < results.count {
-                NotificationCenter.default.post(name: VideoLibrary.didChange, object: nil)
-            }
-            updateSelectionControls()
-            if failures > 0 {
-                showResult("Не удалось импортировать файлы (\(failures)).\n" + (firstError ?? ""))
-            }
-            importTask = nil
-        }
     }
 
     @objc private func saveSelection() {
