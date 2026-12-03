@@ -17,7 +17,13 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Use this method to optionally configure and attach the UIWindow `window` to the provided UIWindowScene `scene`.
         // If using a storyboard, the `window` property will automatically be initialized and attached to the scene.
         // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
-        guard let _ = (scene as? UIWindowScene) else { return }
+        guard let windowScene = scene as? UIWindowScene, let window else { return }
+        let screen = windowScene.screen
+        window.frame = windowScene.coordinateSpace.convert(screen.bounds, from: screen.coordinateSpace)
+        if let rootView = window.rootViewController?.view {
+            rootView.frame = window.convert(screen.bounds, from: screen.coordinateSpace)
+            rootView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
@@ -66,15 +72,26 @@ final class CameraDisplayDelegate: UIResponder, UIWindowSceneDelegate {
         self.window = window
         camera.connectTVPreview(surface)
         window.isHidden = false
+        LayoutDiagnostics.view(window, label: "TV.window.connected")
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
+        (UIApplication.shared.delegate as? AppDelegate)?.cameraController?.disconnectTVPreview()
         window = nil
     }
 }
 
 final class CameraDisplayView: UIView {
     let displayLayer = AVSampleBufferDisplayLayer()
+    private let photoView: UIImageView = {
+        let imageView = UIImageView()
+        imageView.contentMode = .scaleAspectFit
+        imageView.backgroundColor = .black
+        imageView.isHidden = true
+        imageView.clipsToBounds = true
+        return imageView
+    }()
+    private let mediaPlayerLayer = AVPlayerLayer()
     var rotationDegrees: CGFloat = 0 {
         didSet {
             if oldValue != rotationDegrees { setNeedsLayout() }
@@ -83,22 +100,64 @@ final class CameraDisplayView: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        clipsToBounds = true
+        backgroundColor = .black
+        clipsToBounds = false
+        displayLayer.masksToBounds = false
         displayLayer.videoGravity = .resizeAspectFill
         layer.addSublayer(displayLayer)
+        mediaPlayerLayer.videoGravity = .resizeAspect
+        mediaPlayerLayer.backgroundColor = UIColor.black.cgColor
+        mediaPlayerLayer.isHidden = true
+        layer.addSublayer(mediaPlayerLayer)
+        addSubview(photoView)
     }
 
     required init?(coder: NSCoder) { fatalError("CameraDisplayView is created programmatically") }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        let mediaFrame = bounds
+        photoView.frame = mediaFrame
         let radians = rotationDegrees * .pi / 180
         let size = bounds.applying(CGAffineTransform(rotationAngle: -radians)).standardized.size
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        displayLayer.bounds = CGRect(x: 0, y: 0, width: size.width, height: size.height)
+        mediaPlayerLayer.frame = mediaFrame
+        displayLayer.bounds = CGRect(x: 0, y: 0, width: size.width * 1.02, height: size.height * 1.02)
         displayLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
         displayLayer.setAffineTransform(CGAffineTransform(rotationAngle: radians))
         CATransaction.commit()
+        LayoutDiagnostics.view(self, label: "TV.cameraView")
+        LayoutDiagnostics.layer(displayLayer, label: "TV.cameraLayer")
+    }
+
+    func showPhoto(_ image: UIImage) {
+        photoView.image = image
+        photoView.isHidden = false
+        mediaPlayerLayer.player = nil
+        mediaPlayerLayer.isHidden = true
+        displayLayer.isHidden = true
+        clipsToBounds = true
+        setNeedsLayout()
+    }
+
+    func showVideo(_ player: AVPlayer) {
+        photoView.image = nil
+        photoView.isHidden = true
+        mediaPlayerLayer.player = player
+        mediaPlayerLayer.isHidden = false
+        displayLayer.isHidden = true
+        clipsToBounds = true
+        setNeedsLayout()
+    }
+
+    func showCamera() {
+        photoView.image = nil
+        photoView.isHidden = true
+        mediaPlayerLayer.player = nil
+        mediaPlayerLayer.isHidden = true
+        displayLayer.isHidden = false
+        clipsToBounds = false
+        setNeedsLayout()
     }
 }

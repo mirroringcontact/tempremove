@@ -27,6 +27,9 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     private let writerQueue = DispatchQueue(label: "camera.writer.queue")
 
     private var captureSession: AVCaptureSession!
+    // Accessed on sessionQueue.
+    private var isLibraryPlaybackActive = false
+    private var didSuspendCaptureForPlayback = false
     private var previewLayer: AVCaptureVideoPreviewLayer!
     private var previewRotationCoordinator: AVCaptureDevice.RotationCoordinator?
     private var previewRotationObservation: NSKeyValueObservation?
@@ -35,9 +38,21 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     private var tvRotationObservation: NSKeyValueObservation?
     private var displayRegistration: UISceneAccessoryRegistration?
+    private var libraryController: VideoLibraryViewController?
+    private var overlays: [UIViewController] = []
+    private var closingOverlays: Set<ObjectIdentifier> = []
+    private var videoController: AVPlayerViewController?
+    private var videoCloseButton: UIButton?
+    private var onVideoClosed: (() -> Void)?
+    private var isLibraryTransitioning = false
     private weak var tvSurface: CameraDisplayView?
+    private var tvPhotoImage: UIImage?
+    private weak var tvPlayer: AVPlayer?
+    private var savedOverscan: UIScreen.OverscanCompensation?
     // Accessed only on videoOutputQueue.
     private weak var tvRenderer: AVSampleBufferVideoRenderer?
+    // Accessed only on videoOutputQueue.
+    private var tvShowsLibraryMedia = false
 
     private var videoDataOutput: AVCaptureVideoDataOutput!
     private var audioDataOutput: AVCaptureAudioDataOutput!
@@ -75,6 +90,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         cameraHold.delaysTouchesBegan = false
         flipButton.addGestureRecognizer(cameraHold)
         setupRemoteControlEvents()
+        observeAudioRouteChanges()
         setupCaptureSession()
         self.prepareWriterToSaveVideoToDiskWithoutDelay()
     }
@@ -82,12 +98,28 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updatePreviewOrientation()
-        previewLayer?.frame = videoView.bounds
+        layoutCameraPreview()
+        LayoutDiagnostics.view(view, label: "Camera.root")
+        LayoutDiagnostics.view(videoView, label: "Camera.videoView")
+        if let previewLayer { LayoutDiagnostics.layer(previewLayer, label: "Camera.previewLayer") }
+    }
+
+    private func layoutCameraPreview() {
+        videoView.clipsToBounds = false
+        previewLayer?.masksToBounds = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewLayer?.frame = videoView.bounds.insetBy(
+            dx: -videoView.bounds.width * 0.01,
+            dy: -videoView.bounds.height * 0.01
+        )
+        CATransaction.commit()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()
+        endLibraryPlayback()
         resumeCaptureSession()
     }
 
@@ -114,10 +146,180 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func openLibraryClicked(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, presentedViewController == nil else { return }
-        let library = UINavigationController(rootViewController: VideoLibraryViewController())
-        library.modalPresentationStyle = .fullScreen
-        present(library, animated: true)
+        guard gesture.state == .began, libraryController == nil,
+              !isLibraryTransitioning, overlays.isEmpty,
+              let window = view.window else { return }
+        let library = VideoLibraryViewController()
+        library.onClose = { [weak self] in self?.closeLibrary() }
+        libraryController = library
+        isLibraryTransitioning = true
+        displayRegistration?.isEnabled = false
+        addChild(library)
+        library.beginAppearanceTransition(true, animated: true)
+        let screen = window.screen
+        library.view.frame = view.convert(screen.bounds, from: screen.coordinateSpace)
+        library.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        library.view.accessibilityViewIsModal = true
+        view.addSubview(library.view)
+        library.view.layoutIfNeeded()
+        library.view.alpha = 0
+        if !UIAccessibility.isReduceMotionEnabled {
+            library.view.transform = CGAffineTransform(translationX: 0, y: 36)
+        }
+        UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseOut]) {
+            library.view.alpha = 1
+            library.view.transform = .identity
+        } completion: { _ in
+            library.didMove(toParent: self)
+            library.endAppearanceTransition()
+            self.isLibraryTransitioning = false
+            LayoutDiagnostics.view(library.view, label: "Library.container.opened")
+        }
+    }
+
+    private func closeLibrary() {
+        guard let library = libraryController, !isLibraryTransitioning, overlays.isEmpty else { return }
+        isLibraryTransitioning = true
+        library.willMove(toParent: nil)
+        library.beginAppearanceTransition(false, animated: true)
+        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseIn]) {
+            library.view.alpha = 0
+            if !UIAccessibility.isReduceMotionEnabled {
+                library.view.transform = CGAffineTransform(translationX: 0, y: 36)
+            }
+        } completion: { _ in
+            library.view.removeFromSuperview()
+            library.endAppearanceTransition()
+            library.removeFromParent()
+            self.libraryController = nil
+            self.isLibraryTransitioning = false
+            self.displayRegistration?.isEnabled = true
+            self.endLibraryPlayback()
+            self.resumeCaptureSession()
+            self.becomeFirstResponder()
+        }
+    }
+
+    func showOverlay(_ controller: UIViewController) {
+        guard let window = view.window else { return }
+        overlays.append(controller)
+        addChild(controller)
+        controller.beginAppearanceTransition(true, animated: true)
+        controller.view.frame = view.convert(window.screen.bounds, from: window.screen.coordinateSpace)
+        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        controller.view.accessibilityViewIsModal = true
+        view.addSubview(controller.view)
+        view.accessibilityElements = [controller.view as Any]
+        controller.view.alpha = 0
+        UIView.animate(withDuration: 0.2) {
+            controller.view.alpha = 1
+        } completion: { _ in
+            controller.didMove(toParent: self)
+            controller.endAppearanceTransition()
+        }
+    }
+
+    func closeOverlay(_ controller: UIViewController, completion: (() -> Void)? = nil) {
+        let identifier = ObjectIdentifier(controller)
+        guard overlays.last === controller, !closingOverlays.contains(identifier) else { return }
+        closingOverlays.insert(identifier)
+        controller.willMove(toParent: nil)
+        controller.beginAppearanceTransition(false, animated: true)
+        UIView.animate(withDuration: 0.2) {
+            controller.view.alpha = 0
+        } completion: { _ in
+            controller.view.removeFromSuperview()
+            controller.endAppearanceTransition()
+            controller.removeFromParent()
+            self.overlays.removeAll { $0 === controller }
+            self.closingOverlays.remove(identifier)
+            if let top = self.overlays.last {
+                self.view.accessibilityElements = [top.view as Any]
+            } else if let player = self.videoController, let close = self.videoCloseButton {
+                self.view.accessibilityElements = [player.view as Any, close]
+            } else {
+                self.view.accessibilityElements = nil
+            }
+            completion?()
+        }
+    }
+
+    func showLibraryVideo(_ controller: AVPlayerViewController, onClose: @escaping () -> Void) -> Bool {
+        guard let library = libraryController, videoController == nil, overlays.isEmpty,
+              !isLibraryTransitioning, let window = view.window else { return false }
+        isLibraryTransitioning = true
+        videoController = controller
+        onVideoClosed = onClose
+        library.beginAppearanceTransition(false, animated: false)
+        library.view.isHidden = true
+        library.endAppearanceTransition()
+
+        addChild(controller)
+        controller.beginAppearanceTransition(true, animated: true)
+        controller.view.frame = view.convert(window.screen.bounds, from: window.screen.coordinateSpace)
+        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(controller.view)
+        var configuration = UIButton.Configuration.glass()
+        configuration.image = UIImage(systemName: "xmark")
+        configuration.cornerStyle = .capsule
+        let close = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+            ButtonHaptics.shared.play()
+            self?.closeLibraryVideo()
+        })
+        close.accessibilityLabel = "Закрыть видео"
+        close.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(close)
+        view.accessibilityElements = [controller.view as Any, close]
+        NSLayoutConstraint.activate([
+            close.topAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.topAnchor, constant: 12),
+            close.leadingAnchor.constraint(equalTo: controller.view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            close.widthAnchor.constraint(equalToConstant: 44),
+            close.heightAnchor.constraint(equalToConstant: 44)
+        ])
+        videoCloseButton = close
+        if let player = controller.player {
+            showLibraryVideoOnTV(player)
+        }
+        controller.view.layoutIfNeeded()
+        controller.view.alpha = 0
+        UIView.animate(withDuration: 0.2) {
+            controller.view.alpha = 1
+        } completion: { _ in
+            controller.didMove(toParent: self)
+            controller.endAppearanceTransition()
+            self.isLibraryTransitioning = false
+            controller.player?.play()
+            LayoutDiagnostics.view(controller.view, label: "Player.onCameraRoot")
+            LayoutDiagnostics.player(controller)
+        }
+        return true
+    }
+
+    private func closeLibraryVideo() {
+        guard let controller = videoController, !isLibraryTransitioning else { return }
+        isLibraryTransitioning = true
+        controller.player?.pause()
+        controller.willMove(toParent: nil)
+        controller.beginAppearanceTransition(false, animated: true)
+        UIView.animate(withDuration: 0.2) {
+            controller.view.alpha = 0
+        } completion: { _ in
+            self.videoCloseButton?.removeFromSuperview()
+            self.videoCloseButton = nil
+            self.view.accessibilityElements = nil
+            controller.view.removeFromSuperview()
+            controller.endAppearanceTransition()
+            controller.removeFromParent()
+            self.videoController = nil
+            let onClose = self.onVideoClosed
+            self.onVideoClosed = nil
+            onClose?()
+            self.clearLibraryMediaOnTV()
+            self.libraryController?.beginAppearanceTransition(true, animated: false)
+            self.libraryController?.view.isHidden = false
+            self.libraryController?.endAppearanceTransition()
+            self.isLibraryTransitioning = false
+        }
     }
 
     @objc private func flipClicked(_ gesture: UILongPressGestureRecognizer) {
@@ -160,11 +362,11 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     private func setupAudioSession() {
         do {
             let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .videoRecording, options: [.allowBluetoothHFP, .allowBluetoothA2DP])
+            try session.setCategory(.playAndRecord, mode: .videoRecording,
+                                    options: [.allowBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay])
             try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
             try session.setActive(true)
             useBluetoothInputIfAvailable()
-            observeAudioRouteChanges()
         } catch {
             print("Audio session setup error: \(error)")
         }
@@ -193,7 +395,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     @objc
     private func audioRouteChanged() {
         sessionQueue.async { [weak self] in
-            self?.useBluetoothInputIfAvailable()
+            guard let self, !self.isLibraryPlaybackActive else { return }
+            self.useBluetoothInputIfAvailable()
         }
     }
 
@@ -289,7 +492,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
                 self.previewLayer = AVCaptureVideoPreviewLayer(session: self.captureSession)
                 self.previewLayer.backgroundColor = UIColor.black.cgColor
                 self.previewLayer.videoGravity = .resizeAspectFill
-                self.previewLayer.frame = self.videoView.bounds
+                self.layoutCameraPreview()
                 self.videoView.layer.addSublayer(self.previewLayer)
                 self.updatePreviewOrientation()
                 self.registerTVPreview()
@@ -306,9 +509,45 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         }
     }
 
+    func beginLibraryPlayback(completion: @escaping (Error?) -> Void) {
+        sessionQueue.async {
+            self.isLibraryPlaybackActive = true
+            let isRecording = self.writerQueue.sync { self.isRecording }
+            self.didSuspendCaptureForPlayback = !isRecording
+            do {
+                let audio = AVAudioSession.sharedInstance()
+                if isRecording {
+                    try audio.setCategory(.playAndRecord, mode: .videoRecording,
+                                          options: [.allowBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay])
+                } else {
+                    self.captureSession.stopRunning()
+                    try audio.setCategory(.playback, mode: .moviePlayback)
+                }
+                try audio.setActive(true)
+                DispatchQueue.main.async { completion(nil) }
+            } catch {
+                self.endLibraryPlayback()
+                DispatchQueue.main.async { completion(error) }
+            }
+        }
+    }
+
+    func endLibraryPlayback() {
+        sessionQueue.async {
+            guard self.isLibraryPlaybackActive else { return }
+            self.isLibraryPlaybackActive = false
+            guard self.didSuspendCaptureForPlayback else { return }
+            self.didSuspendCaptureForPlayback = false
+            self.setupAudioSession()
+            if !self.captureSession.isRunning && !self.captureSession.isInterrupted {
+                self.captureSession.startRunning()
+            }
+        }
+    }
+
     @objc private func resumeCaptureSession() {
         sessionQueue.async { [weak self] in
-            guard let self, self.currentVideoInput != nil,
+            guard let self, !self.isLibraryPlaybackActive, self.currentVideoInput != nil,
                   !self.captureSession.isRunning,
                   !self.captureSession.isInterrupted else { return }
             self.captureSession.startRunning()
@@ -334,7 +573,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         // Background interruptions end automatically when the app becomes active.
         if reason == .videoDeviceNotAvailableInBackground { return }
         DispatchQueue.main.async {
-            guard self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
+            guard self.viewIfLoaded?.window != nil, self.libraryController == nil, self.overlays.isEmpty else { return }
             let error = NSError(domain: "Camera", code: value.intValue,
                 userInfo: [NSLocalizedDescriptionKey: "Камера временно недоступна. Причина прерывания: \(reason)."])
             self.presentRecordingError(error)
@@ -528,12 +767,11 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     private func presentRecordingError(_ error: Error) {
-        let alert = UIAlertController(title: "Ошибка записи", message: error.localizedDescription, preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "OK", style: .default) { _ in
+        let alert = AppAlertController(title: "Ошибка записи", message: error.localizedDescription)
+        alert.addAction(AppAlertAction(title: "OK", style: .default) { _ in
             ButtonHaptics.shared.play()
         })
-        let presenter = presentedViewController ?? self
-        presenter.present(alert, animated: true)
+        showOverlay(alert)
     }
 
     private func setupWriterIfNeeded(with videoBuffer: CMSampleBuffer) {
@@ -646,13 +884,75 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         let config = UISceneConfiguration()
         config.delegateClass = CameraDisplayDelegate.self
         displayRegistration = registerSceneAccessory(.externalNonInteractive(sceneConfiguration: config))
+        displayRegistration?.isEnabled = libraryController == nil
     }
 
     func connectTVPreview(_ surface: CameraDisplayView) {
         tvSurface = surface
         let renderer = surface.displayLayer.sampleBufferRenderer
         videoOutputQueue.async { self.tvRenderer = renderer }
+        if tvPhotoImage != nil || tvPlayer != nil {
+            applyLibraryMediaOnTV()
+        }
         updatePreviewOrientation()
+    }
+
+    func disconnectTVPreview() {
+        tvSurface = nil
+        savedOverscan = nil
+        videoOutputQueue.async { self.tvRenderer = nil }
+    }
+
+    func showLibraryPhotoOnTV(_ image: UIImage) {
+        tvPhotoImage = image
+        tvPlayer = nil
+        presentLibraryMediaOnTV()
+    }
+
+    func showLibraryVideoOnTV(_ player: AVPlayer) {
+        tvPlayer = player
+        tvPhotoImage = nil
+        presentLibraryMediaOnTV()
+    }
+
+    func clearLibraryMediaOnTV() {
+        tvPhotoImage = nil
+        tvPlayer = nil
+        restoreTVOverscan()
+        videoOutputQueue.sync { self.tvShowsLibraryMedia = false }
+        if libraryController != nil {
+            displayRegistration?.isEnabled = false
+        } else {
+            tvSurface?.showCamera()
+        }
+    }
+
+    private func presentLibraryMediaOnTV() {
+        videoOutputQueue.sync { self.tvShowsLibraryMedia = true }
+        displayRegistration?.isEnabled = true
+        applyLibraryMediaOnTV()
+    }
+
+    private func applyLibraryMediaOnTV() {
+        guard let tvSurface else { return }
+        if let screen = tvSurface.window?.screen {
+            if savedOverscan == nil {
+                savedOverscan = screen.overscanCompensation
+            }
+            // Visible TV area, so aspect-fit uses the full height and is not clipped by overscan.
+            screen.overscanCompensation = .insetBounds
+        }
+        if let tvPhotoImage {
+            tvSurface.showPhoto(tvPhotoImage)
+        } else if let tvPlayer {
+            tvSurface.showVideo(tvPlayer)
+        }
+    }
+
+    private func restoreTVOverscan() {
+        guard let savedOverscan else { return }
+        tvSurface?.window?.screen.overscanCompensation = savedOverscan
+        self.savedOverscan = nil
     }
 
     private func updatePreviewOrientation() {
@@ -712,14 +1012,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         UIView.animate(withDuration: 0.5, delay: 0, options: .curveEaseInOut, animations: {
             self.leftBottomView.backgroundColor = .clear
         })
-//        let alert = UIAlertController(
-//            title: nil,
-//            message: text,
-//            preferredStyle: .alert
-//        )
-//
-//        alert.addAction(UIAlertAction(title: "OK", style: .default))
-//        present(alert, animated: true)
+
     }
     
     func isDebuggerAttached() -> Bool {
@@ -741,7 +1034,7 @@ extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
 
         if output === videoDataOutput {
-            if let renderer = tvRenderer {
+            if !tvShowsLibraryMedia, let renderer = tvRenderer {
                 if renderer.requiresFlushToResumeDecoding { renderer.flush() }
                 if renderer.isReadyForMoreMediaData { renderer.enqueue(sampleBuffer) }
             }
