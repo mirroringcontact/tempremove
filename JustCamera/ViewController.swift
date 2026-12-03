@@ -39,6 +39,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     private var tvRotationObservation: NSKeyValueObservation?
     private var displayRegistration: UISceneAccessoryRegistration?
     private var libraryController: VideoLibraryViewController?
+    private var isAuthenticatingLibrary = false
     private var overlays: [UIViewController] = []
     private var closingOverlays: Set<ObjectIdentifier> = []
     private var videoController: AVPlayerViewController?
@@ -154,10 +155,31 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func openLibraryClicked(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, libraryController == nil,
+        guard gesture.state == .began, libraryController == nil, !isAuthenticatingLibrary,
               !isLibraryTransitioning, overlays.isEmpty,
+              view.window != nil else { return }
+        isAuthenticatingLibrary = true
+        showLibraryPassword()
+    }
+
+    private func showLibraryPassword() {
+        guard libraryController == nil, overlays.isEmpty else {
+            isAuthenticatingLibrary = false
+            return
+        }
+        let password = LibraryPasswordController()
+        password.onCancel = { [weak self] in self?.isAuthenticatingLibrary = false }
+        password.onSubmit = { [weak self] showsContents in
+            self?.isAuthenticatingLibrary = false
+            self?.presentLibrary(showsContents: showsContents)
+        }
+        showOverlay(password)
+    }
+
+    private func presentLibrary(showsContents: Bool) {
+        guard libraryController == nil, !isLibraryTransitioning, overlays.isEmpty,
               let window = view.window else { return }
-        let library = VideoLibraryViewController()
+        let library = VideoLibraryViewController(showsContents: showsContents)
         library.onClose = { [weak self] in self?.closeLibrary() }
         libraryController = library
         isLibraryTransitioning = true
@@ -475,11 +497,11 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             self.setupAudioSession()
             self.captureSession.beginConfiguration()
 
-//            if self.captureSession.canSetSessionPreset(.hd4K3840x2160) {
+            if self.captureSession.canSetSessionPreset(.hd4K3840x2160) {
                 self.captureSession.sessionPreset = .hd4K3840x2160
-//            } else {
-//                self.captureSession.sessionPreset = .hd1920x1080
-//            }
+            } else {
+                self.captureSession.sessionPreset = .hd1920x1080
+            }
 
             do {
                 try self.configureVideoInput(position: self.currentCameraPosition)

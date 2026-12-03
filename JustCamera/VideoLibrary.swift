@@ -193,8 +193,10 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     private var dragSelectsVideos = true
     private var autoScrollTimer: Timer?
     private lazy var selectionPan = UIPanGestureRecognizer(target: self, action: #selector(dragSelection(_:)))
+    private let showsContents: Bool
 
-    init() {
+    init(showsContents: Bool) {
+        self.showsContents = showsContents
         let layout = UICollectionViewFlowLayout()
         layout.minimumInteritemSpacing = 2
         layout.minimumLineSpacing = 2
@@ -385,6 +387,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     }
 
     private func applyItems(_ items: [SavedMedia]) {
+        let items = showsContents ? items : []
         guard !isApplyingItems else {
             // Keep the latest library state while the previous insertion is animating.
             pendingItems = items
