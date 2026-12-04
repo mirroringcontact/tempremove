@@ -9,6 +9,7 @@ import ImageIO
 struct SavedMedia: Sendable {
     let url: URL
     let date: Date
+    let byteCount: Int64
 
     var isVideo: Bool {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true
@@ -137,30 +138,31 @@ enum VideoLibrary {
     static func videos() throws -> [SavedMedia] {
         return try FileManager.default.contentsOfDirectory(
             at: libraryDirectory(),
-            includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey]
+            includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey, .fileSizeKey]
         )
         .compactMap { url -> SavedMedia? in
-            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey])
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey, .fileSizeKey])
             guard values?.isRegularFile == true,
                   let type = UTType(filenameExtension: url.pathExtension),
                   type.conforms(to: .movie) || type.conforms(to: .image) else { return nil }
             let added = values?.contentModificationDate ?? values?.creationDate ?? .distantPast
-            return SavedMedia(url: url, date: added)
+            return SavedMedia(url: url, date: added, byteCount: Int64(values?.fileSize ?? 0))
         }
-        .sorted { $0.date > $1.date }
+        .sorted {
+            if $0.date != $1.date { return $0.date < $1.date }
+            return $0.url.lastPathComponent < $1.url.lastPathComponent
+        }
     }
 
     static func importItem(from asset: PHAsset,
-                           replacing existing: URL? = nil,
                            reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
-        try await importResource(asset, replacing: existing, reportProgress: reportProgress)
+        try await importResource(asset, reportProgress: reportProgress)
     }
 
     /// Copies the stored Photos file. `.video` / `.photo` are that file.
     /// `.fullSizeVideo` and `.fullSizePhoto` are rendered renditions Photos makes by transcoding,
     /// and `requestAVAsset` often returns the same kind of playback proxy.
     private static func importResource(_ asset: PHAsset,
-                                       replacing existing: URL? = nil,
                                        reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
         let resources = PHAssetResource.assetResources(for: asset)
         let preferredTypes: [PHAssetResourceType] = asset.mediaType == .video
@@ -184,11 +186,7 @@ enum VideoLibrary {
                 do {
                     defer { try? FileManager.default.removeItem(at: staging) }
                     if let error { throw error }
-                    if let existing {
-                        try installOverLibraryItem(staging, replacing: existing)
-                    } else {
-                        try moveIntoLibrary(staging)
-                    }
+                    try moveIntoLibrary(staging)
                     progress.completedUnitCount = 1000
                     continuation.resume()
                 } catch { continuation.resume(throwing: error) }
@@ -199,13 +197,12 @@ enum VideoLibrary {
     /// Copies a file the provider already has. Asking for a type that merely conforms
     /// makes Photos transcode: `public.mpeg-4` next to QuickTime, or JPEG next to HEIC.
     static func importProvider(_ provider: NSItemProvider,
-                               replacing existing: URL? = nil,
                                reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
         let identifiers = Self.providerTypeIdentifiers(for: provider)
         var lastError: Error?
         for type in identifiers {
             do {
-                try await loadProvider(provider, type: type, replacing: existing, reportProgress: reportProgress)
+                try await loadProvider(provider, type: type, reportProgress: reportProgress)
                 return
             } catch {
                 lastError = error
@@ -235,14 +232,13 @@ enum VideoLibrary {
     }
 
     private static func loadProvider(_ provider: NSItemProvider, type: String,
-                                     replacing existing: URL? = nil,
                                      reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let progress = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
                 do {
                     if let error { throw error }
                     guard let url else { throw CocoaError(.fileReadUnknown) }
-                    try copyProviderFile(url, accessingSecurityScope: true, replacing: existing)
+                    try copyProviderFile(url, accessingSecurityScope: true)
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)
@@ -252,35 +248,10 @@ enum VideoLibrary {
         }
     }
 
-    private static func copyProviderFile(_ url: URL, accessingSecurityScope: Bool, replacing existing: URL? = nil) throws {
+    private static func copyProviderFile(_ url: URL, accessingSecurityScope: Bool) throws {
         let scoped = accessingSecurityScope && url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        if let existing {
-            let ext = url.pathExtension.isEmpty ? "dat" : url.pathExtension
-            let staging = try directory("RecordingStaging").appendingPathComponent(UUID().uuidString + "." + ext)
-            try FileManager.default.copyItem(at: url, to: staging)
-            try installOverLibraryItem(staging, replacing: existing)
-        } else {
-            try copyIntoLibrary(url)
-        }
-    }
-
-    /// Puts the new file in the library and removes the previous one, keeping its date
-    /// so the cell stays in the same place.
-    private static func installOverLibraryItem(_ staging: URL, replacing existing: URL) throws {
-        let kept = try? existing.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
-        let ext = staging.pathExtension.isEmpty ? "dat" : staging.pathExtension
-        let destination = existing.deletingLastPathComponent()
-            .appendingPathComponent(UUID().uuidString + "." + ext)
-        try FileManager.default.moveItem(at: staging, to: destination)
-        try? FileManager.default.removeItem(at: existing)
-        let added = kept?.contentModificationDate ?? Date()
-        try FileManager.default.setAttributes(
-            [.creationDate: kept?.creationDate ?? added, .modificationDate: added],
-            ofItemAtPath: destination.path)
-        protect(destination)
-        ThumbnailCache.images.removeObject(forKey: existing as NSURL)
-        ImportedQuality.invalidate(existing)
+        try copyIntoLibrary(url)
     }
 
     static func saveEditedVideo(source: URL, start: Double, end: Double, crop: CGRect?, muted: Bool,
@@ -466,17 +437,19 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     private let closeButton = UIButton()
     private let titleLabel = UILabel()
-    private var titleAvoidsImport: NSLayoutConstraint?
-    private var titleAvoidsSelect: NSLayoutConstraint?
+    private let subtitleIcon = UIImageView()
+    private let subtitleLabel = UILabel()
     private let importButton = UIButton()
     private let selectButton = UIButton()
     private let saveButton = UIButton()
     private let deleteButton = UIButton()
-    private let importStatus = UIStackView()
     private let topShade = UIView()
     private let shadeGradient = CAGradientLayer()
     private var lastGridWidth: CGFloat = 0
     private var videos: [SavedMedia] = []
+    private var libraryByteCount: Int64 = 0
+    private var stickToLatest = true
+    private var actionStatus: String?
     private var loadingTask: Task<Void, Never>?
     private var isApplyingItems = false
     private var pendingItems: [SavedMedia]?
@@ -503,13 +476,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     private var actionTask: Task<Void, Never>?
     private var importTask: Task<Void, Never>?
     private var isImporting = false
-    private var replacingURL: URL?
     private var importProgressObservation: NSKeyValueObservation?
     private var importFileIndex = 0
-    private let importLabel = UILabel()
     private var shownImportKey = ""
-    private let importProgressBar = UIProgressView(progressViewStyle: .bar)
-    private let importSpinner = UIActivityIndicatorView(style: .medium)
     private var dragAnchor: Int?
     private var selectionBeforeDrag: Set<URL> = []
     private var dragSelectsVideos = true
@@ -533,6 +502,10 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.contentInsetAdjustmentBehavior = .never
+        collectionView.automaticallyAdjustsScrollIndicatorInsets = false
+        collectionView.showsVerticalScrollIndicator = true
+        collectionView.showsHorizontalScrollIndicator = false
+        collectionView.indicatorStyle = .white
         collectionView.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(collectionView)
         NSLayoutConstraint.activate([
@@ -576,76 +549,84 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         configure(closeButton, symbol: "xmark", action: #selector(closeLibrary))
         closeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         closeButton.accessibilityLabel = "Закрыть библиотеку"
-        configure(importButton, title: "Импорт", action: #selector(importMedia))
+        configure(importButton, symbol: "photo.badge.plus", action: #selector(importMedia))
+        importButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        importButton.accessibilityLabel = "Импорт"
         configure(selectButton, title: "Выбрать", action: #selector(selectionButtonClicked))
-        configure(saveButton, title: "Сохранить", symbol: "square.and.arrow.down", action: #selector(saveSelection))
+        configure(saveButton, title: "Сохранить в 'скрытое'", action: #selector(saveSelection))
         configure(deleteButton, symbol: "trash", action: #selector(confirmDeletion))
-        deleteButton.configuration?.baseForegroundColor = .systemRed
         deleteButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        deleteButton.configuration?.baseForegroundColor = .systemRed
         deleteButton.accessibilityLabel = "Удалить выбранные файлы"
+
         titleLabel.text = "Медиатека"
-        titleLabel.font = .preferredFont(forTextStyle: .headline)
+        titleLabel.font = .systemFont(ofSize: 34, weight: .bold)
         titleLabel.textColor = .white
-        titleLabel.textAlignment = .center
+        titleLabel.textAlignment = .left
         titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.adjustsFontSizeToFitWidth = true
+        titleLabel.minimumScaleFactor = 0.6
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        subtitleIcon.tintColor = .white
+        subtitleIcon.contentMode = .scaleAspectFit
+        subtitleIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        subtitleIcon.setContentHuggingPriority(.required, for: .horizontal)
+        subtitleIcon.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        subtitleIcon.heightAnchor.constraint(equalToConstant: 16).isActive = true
+        subtitleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.92)
+        subtitleLabel.lineBreakMode = .byTruncatingTail
+        subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        subtitleLabel.accessibilityTraits = .updatesFrequently
+        let subtitleRow = UIStackView(arrangedSubviews: [subtitleIcon, subtitleLabel])
+        subtitleRow.axis = .horizontal
+        subtitleRow.alignment = .center
+        subtitleRow.spacing = 6
+        let titles = UIStackView(arrangedSubviews: [titleLabel, subtitleRow])
+        titles.axis = .vertical
+        titles.alignment = .leading
+        titles.spacing = 2
+        titles.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         shadeGradient.colors = [UIColor.black.withAlphaComponent(0.9).cgColor, UIColor.clear.cgColor]
         topShade.layer.addSublayer(shadeGradient)
         topShade.isUserInteractionEnabled = false
         view.addSubview(topShade)
-        let spacer = UIView()
-        spacer.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
-        let row = UIStackView(arrangedSubviews: [closeButton, spacer, importButton, selectButton])
-        row.spacing = 12
-        row.alignment = .center
-        let progressRow = UIStackView(arrangedSubviews: [importSpinner, importLabel])
-        progressRow.spacing = 8
-        importLabel.font = .preferredFont(forTextStyle: .caption1)
-        importLabel.textColor = .white
-        importLabel.accessibilityTraits = .updatesFrequently
-        importStatus.axis = .vertical
-        importStatus.spacing = 4
-        importStatus.addArrangedSubview(progressRow)
-        importStatus.addArrangedSubview(importProgressBar)
-        importStatus.isHidden = true
         header.axis = .vertical
-        header.spacing = 8
-        header.addArrangedSubview(row)
-        header.addArrangedSubview(importStatus)
+        header.addArrangedSubview(titles)
         header.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(header)
-        view.addSubview(titleLabel)
-        let titleCenter = titleLabel.centerXAnchor.constraint(equalTo: view.centerXAnchor)
-        titleCenter.priority = .defaultHigh
-        let avoidsImport = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: importButton.leadingAnchor, constant: -8)
-        let avoidsSelect = titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: selectButton.leadingAnchor, constant: -8)
-        avoidsSelect.isActive = false
-        titleAvoidsImport = avoidsImport
-        titleAvoidsSelect = avoidsSelect
-        NSLayoutConstraint.activate([
-            titleCenter,
-            titleLabel.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
-            titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: closeButton.trailingAnchor, constant: 8),
-            avoidsImport
-        ])
+        closeButton.translatesAutoresizingMaskIntoConstraints = false
+        selectButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(closeButton)
+        view.addSubview(selectButton)
+        importButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(importButton)
         footer.spacing = 12
         footer.alignment = .center
         footer.addArrangedSubview(saveButton)
         footer.addArrangedSubview(UIView())
         footer.addArrangedSubview(deleteButton)
+        footer.isHidden = true
         footer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(footer)
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-            header.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
-            footer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 12),
-            footer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
+            header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: selectButton.leadingAnchor, constant: -12),
+            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
+            closeButton.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+            selectButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            selectButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
+            importButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            importButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+            footer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            footer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
             footer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
             footer.heightAnchor.constraint(equalToConstant: 44)
         ])
+        refreshSubtitle()
     }
 
     @objc private func closeLibrary() {
@@ -658,18 +639,34 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let oldTop = collectionView.contentInset.top
-        let wasAtTop = abs(collectionView.contentOffset.y + oldTop) < 1
-        let top = header.frame.maxY + 12
-        let bottom = footer.isHidden ? view.safeAreaInsets.bottom : view.bounds.height - footer.frame.minY + 12
+        let top = header.frame.maxY + 8
+        let chrome = footer.isHidden ? importButton.frame.minY : footer.frame.minY
+        let bottom = view.bounds.height - chrome + 12
         let insets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         if collectionView.contentInset != insets {
+            let delta = insets.top - oldTop
             collectionView.contentInset = insets
-            collectionView.scrollIndicatorInsets = insets
-            if wasAtTop { collectionView.contentOffset.y = -top }
+            if stickToLatest {
+                collectionView.contentOffset.y = latestOffset()
+            } else if delta != 0 {
+                collectionView.contentOffset.y += delta
+            }
         }
+        collectionView.scrollIndicatorInsets = UIEdgeInsets(
+            top: header.frame.maxY,
+            left: 0,
+            bottom: view.safeAreaInsets.bottom,
+            right: 0
+        )
         if lastGridWidth != collectionView.bounds.width {
             lastGridWidth = collectionView.bounds.width
             collectionView.collectionViewLayout.invalidateLayout()
+        }
+        if stickToLatest {
+            let y = latestOffset()
+            if abs(collectionView.contentOffset.y - y) > 0.5 {
+                collectionView.contentOffset.y = y
+            }
         }
         topShade.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: top + 16)
         CATransaction.begin()
@@ -685,6 +682,27 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateHeaderShade()
+        guard scrollView.isDragging || scrollView.isDecelerating else { return }
+        stickToLatest = distanceFromLatest() < 48
+    }
+
+    private func latestOffset() -> CGFloat {
+        let inset = collectionView.adjustedContentInset
+        let y = collectionView.contentSize.height - collectionView.bounds.height + inset.bottom
+        return max(-inset.top, y)
+    }
+
+    private func distanceFromLatest() -> CGFloat {
+        latestOffset() - collectionView.contentOffset.y
+    }
+
+    private func pinToLatestIfNeeded() {
+        guard stickToLatest else { return }
+        collectionView.layoutIfNeeded()
+        let y = latestOffset()
+        if abs(collectionView.contentOffset.y - y) > 0.5 {
+            collectionView.contentOffset.y = y
+        }
     }
 
     private func updateHeaderShade() {
@@ -713,8 +731,13 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             return
         }
         let difference = items.map(\.url).difference(from: videos.map(\.url))
+        libraryByteCount = items.reduce(0) { $0 + $1.byteCount }
         message.text = items.isEmpty ? "Сохранённых фото и видео пока нет" : nil
-        guard !difference.isEmpty else { return }
+        guard !difference.isEmpty else {
+            videos = items
+            updateSelectionControls()
+            return
+        }
         finishDrag()
         selectionPan.isEnabled = false
         selectionPan.isEnabled = true
@@ -740,11 +763,14 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             isApplyingItems = false
             restoreSelection()
             updateSelectionControls()
+            pinToLatestIfNeeded()
             if let items = pendingItems {
                 pendingItems = nil
                 applyItems(items)
             }
         }
+        collectionView.layoutIfNeeded()
+        pinToLatestIfNeeded()
         updateSelectionControls()
     }
 
@@ -764,7 +790,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         let previewDimension = max(1, ceil(cellWidth * traitCollection.displayScale))
         let item = videos[indexPath.item]
         cell.configure(item, previewDimension: previewDimension)
-        cell.onReload = { [weak self] url in self?.replaceMedia(at: url) }
         cell.setSelectionMode(isSelectingVideos)
         return cell
     }
@@ -1368,18 +1393,54 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
+    private func refreshSubtitle() {
+        if let actionStatus {
+            subtitleIcon.isHidden = true
+            subtitleLabel.text = actionStatus
+            return
+        }
+        if isImporting {
+            subtitleIcon.isHidden = false
+            subtitleIcon.image = UIImage(systemName: "arrow.down.circle.fill")
+            if subtitleLabel.text?.hasPrefix("Импорт") != true {
+                subtitleLabel.text = "Импорт…"
+            }
+            return
+        }
+        subtitleIcon.isHidden = false
+        subtitleIcon.image = UIImage(systemName: "photo.on.rectangle")
+        let count = videos.count
+        subtitleLabel.text = "\(count) \(Self.filesWord(count)), \(Self.sizeText(libraryByteCount))"
+    }
+
+    private static func filesWord(_ count: Int) -> String {
+        let tail = count % 100
+        if tail >= 11 && tail <= 14 { return "файлов" }
+        switch count % 10 {
+        case 1: return "файл"
+        case 2, 3, 4: return "файла"
+        default: return "файлов"
+        }
+    }
+
+    private static func sizeText(_ bytes: Int64) -> String {
+        let gigabytes = Double(bytes) / 1_000_000_000
+        if gigabytes >= 1 {
+            return "\(Int(gigabytes.rounded()))гб"
+        }
+        return "\(Int((Double(bytes) / 1_000_000).rounded()))мб"
+    }
+
     private func updateSelectionControls() {
         if !isPerformingAction {
             titleLabel.text = isSelectingVideos ? "Выбрано: \(selectedURLs.count)" : "Медиатека"
         }
+        refreshSubtitle()
         closeButton.isEnabled = !isPerformingAction
         selectButton.configuration?.title = isSelectingVideos ? "Готово" : "Выбрать"
         selectButton.isEnabled = !isPerformingAction
-        importButton.configuration?.title = isImporting ? "Импорт…" : "Импорт"
         importButton.isHidden = isSelectingVideos
         importButton.isEnabled = !isImporting && !isPerformingAction
-        titleAvoidsImport?.isActive = !importButton.isHidden
-        titleAvoidsSelect?.isActive = importButton.isHidden
         saveButton.isEnabled = !selectedURLs.isEmpty && !isPerformingAction
         deleteButton.isEnabled = !selectedURLs.isEmpty && !isPerformingAction
         footer.isHidden = !isSelectingVideos
@@ -1388,16 +1449,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     @objc private func importMedia() {
         guard !isImporting, !isPerformingAction else { return }
-        replacingURL = nil
         ButtonHaptics.shared.play()
         presentPhotoPicker(selectionLimit: 0)
-    }
-
-    private func replaceMedia(at url: URL) {
-        guard !isImporting, !isPerformingAction, !isSelectingVideos else { return }
-        replacingURL = url
-        ButtonHaptics.shared.play()
-        presentPhotoPicker(selectionLimit: 1)
     }
 
     private func presentPhotoPicker(selectionLimit: Int) {
@@ -1420,57 +1473,10 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        let replacing = replacingURL
-        replacingURL = nil
         (UIApplication.shared.delegate as? AppDelegate)?.setPortraitAllowed(false)
         dismiss(animated: true)
-        guard let result = results.first else { return }
-        if let replacing {
-            replacePickerResult(result, existing: replacing)
-        } else {
-            importPickerResults(results)
-        }
-    }
-
-    private func replacePickerResult(_ result: PHPickerResult, existing: URL) {
-        guard !isImporting else { return }
-        isImporting = true
-        beginImportProgress(total: 1)
-        updateSelectionControls()
-        let assets = assetsByIdentifier([result.assetIdentifier].compactMap { $0 })
-        importTask = Task { [weak self] in
-            let report: @Sendable (Progress) -> Void = { [weak self] progress in
-                DispatchQueue.main.async {
-                    guard let self, self.isImporting else { return }
-                    self.importProgressObservation = progress.observe(\.fractionCompleted, options: [.new]) { [weak self] progress, _ in
-                        DispatchQueue.main.async {
-                            self?.showImportProgress(file: 1, total: 1, progress: progress)
-                        }
-                    }
-                }
-            }
-            var failure: String?
-            do {
-                if let identifier = result.assetIdentifier, let asset = assets[identifier] {
-                    try await VideoLibrary.importItem(from: asset, replacing: existing, reportProgress: report)
-                } else {
-                    try await VideoLibrary.importProvider(result.itemProvider, replacing: existing, reportProgress: report)
-                }
-                NotificationCenter.default.post(name: VideoLibrary.didChange, object: nil)
-            } catch {
-                failure = error.localizedDescription
-            }
-            guard let self else { return }
-            isImporting = false
-            importProgressObservation = nil
-            importSpinner.stopAnimating()
-            importStatus.isHidden = true
-            updateSelectionControls()
-            if let failure {
-                showResult("Не удалось заменить файл.\n" + failure)
-            }
-            importTask = nil
-        }
+        guard !results.isEmpty else { return }
+        importPickerResults(results)
     }
 
     private func assetsByIdentifier(_ identifiers: [String]) -> [String: PHAsset] {
@@ -1533,8 +1539,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             guard let self else { return }
             isImporting = false
             importProgressObservation = nil
-            importSpinner.stopAnimating()
-            importStatus.isHidden = true
+            shownImportKey = ""
             if failures < results.count {
                 NotificationCenter.default.post(name: VideoLibrary.didChange, object: nil)
             }
@@ -1555,16 +1560,16 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         let key = "\(file)-\(percent)"
         guard key != shownImportKey else { return }
         shownImportKey = key
-        importLabel.text = "Импорт \(file)/\(total)" + (hasProgress ? " · \(percent)%" : " · Ожидание…")
-        importProgressBar.setProgress(Float((Double(file - 1) + fraction) / Double(total)), animated: true)
+        subtitleIcon.isHidden = false
+        subtitleIcon.image = UIImage(systemName: "arrow.down.circle.fill")
+        subtitleLabel.text = "Импорт \(file)/\(total)" + (hasProgress ? " · \(percent)%" : " · Ожидание…")
     }
 
     private func beginImportProgress(total: Int) {
         importFileIndex = 1
-        importStatus.isHidden = false
-        importSpinner.startAnimating()
-        view.setNeedsLayout()
+        shownImportKey = ""
         showImportProgress(file: 1, total: total)
+        view.setNeedsLayout()
     }
 
     @objc private func saveSelection() {
@@ -1572,18 +1577,20 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         ButtonHaptics.shared.play()
         let urls = videos.filter { selectedURLs.contains($0.url) }.map(\.url)
         isPerformingAction = true
-        title = "Сохранение…"
+        actionStatus = "Сохранение…"
         updateSelectionControls()
         actionTask = Task { [weak self] in
             do {
                 try await VideoLibrary.exportToHiddenPhotos(urls)
                 guard let self else { return }
                 isPerformingAction = false
+                actionStatus = nil
                 toggleSelection()
                 showResult("Сохранено в скрытый альбом Фото: \(urls.count)")
             } catch {
                 guard let self else { return }
                 isPerformingAction = false
+                actionStatus = nil
                 updateSelectionControls()
                 showResult(error.localizedDescription)
             }
@@ -1610,7 +1617,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     private func deleteSelection(_ urls: [URL]) {
         isPerformingAction = true
-        title = "Удаление…"
+        actionStatus = "Удаление…"
         updateSelectionControls()
         actionTask = Task { [weak self] in
             let failures = await Task.detached {
@@ -1623,6 +1630,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             }.value
             guard let self else { return }
             isPerformingAction = false
+            actionStatus = nil
             if failures.isEmpty {
                 toggleSelection()
             } else {
@@ -1647,119 +1655,11 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
 }
 
-/// Resolution label plus whether the file looks like a transcoded import.
-/// A transcode of an iPhone video is H.264 and still carries camera metadata,
-/// or it is a JPEG re-saved without the camera's TIFF make/model.
-/// Recordings made in this app are H.264 at about 12 Mbps with 44.1 kHz audio and no camera tags.
-private enum ImportedQuality {
-    struct Badge {
-        let label: String
-        let degraded: Bool
-    }
-
-    private final class Cached: NSObject {
-        let badge: Badge
-        init(_ badge: Badge) { self.badge = badge }
-    }
-
-    private static let cache = NSCache<NSURL, Cached>()
-
-    static func invalidate(_ url: URL) {
-        cache.removeObject(forKey: url as NSURL)
-    }
-
-    static func badge(for media: SavedMedia) async -> Badge? {
-        let key = media.url as NSURL
-        if let cached = cache.object(forKey: key) { return cached.badge }
-        guard let badge = await (media.isVideo ? videoBadge(media.url) : photoBadge(media.url)) else { return nil }
-        cache.setObject(Cached(badge), forKey: key)
-        return badge
-    }
-
-    /// Long side picks the bucket: 3840 → 4K, 2560 and 2048 → 2K, 1920 → FHD, 1280 → HD.
-    static func label(width: CGFloat, height: CGFloat) -> String {
-        let longSide = max(width, height)
-        if longSide >= 3200 { return "4K" }
-        if longSide >= 2000 { return "2K" }
-        if longSide >= 1600 { return "FHD" }
-        if longSide >= 1100 { return "HD" }
-        if longSide >= 700 { return "480" }
-        return "360"
-    }
-
-    private static func photoBadge(_ url: URL) async -> Badge? {
-        await Task.detached(priority: .utility) { () -> Badge? in
-            guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-                  let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-                  let width = props[kCGImagePropertyPixelWidth] as? NSNumber,
-                  let height = props[kCGImagePropertyPixelHeight] as? NSNumber,
-                  width.doubleValue > 1, height.doubleValue > 1 else { return nil }
-            let ext = url.pathExtension.lowercased()
-            var degraded = false
-            if ext == "jpg" || ext == "jpeg" {
-                let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
-                let make = (tiff?[kCGImagePropertyTIFFMake] as? String)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                let model = (tiff?[kCGImagePropertyTIFFModel] as? String)?
-                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                degraded = make.isEmpty && model.isEmpty
-            }
-            return Badge(label: label(width: CGFloat(width.doubleValue), height: CGFloat(height.doubleValue)),
-                          degraded: degraded)
-        }.value
-    }
-
-    private static func videoBadge(_ url: URL) async -> Badge? {
-        let asset = AVURLAsset(url: url)
-        guard let track = try? await asset.loadTracks(withMediaType: .video).first else { return nil }
-        let size = (try? await track.load(.naturalSize)) ?? .zero
-        guard size.width > 1, size.height > 1 else { return nil }
-        return Badge(label: label(width: size.width, height: size.height), degraded: await videoIsDegraded(asset, track: track))
-    }
-
-    private static func videoIsDegraded(_ asset: AVURLAsset, track: AVAssetTrack) async -> Bool {
-        guard let format = try? await track.load(.formatDescriptions).first else { return false }
-        let codec = CMFormatDescriptionGetMediaSubType(format)
-        if originalVideoCodecs.contains(codec) { return false }
-        guard codec == fourCC("avc1") else { return false }
-
-        let metadata = (try? await asset.load(.metadata)) ?? []
-        if metadata.contains(where: isCameraMetadata) { return true }
-        if let rate = try? await track.load(.estimatedDataRate), rate > 0, rate < 6_000_000 { return true }
-        guard let audio = try? await asset.loadTracks(withMediaType: .audio).first,
-              let audioFormat = try? await audio.load(.formatDescriptions).first,
-              let basic = CMAudioFormatDescriptionGetStreamBasicDescription(audioFormat)?.pointee else { return false }
-        return abs(basic.mSampleRate - 44_100) > 1
-    }
-
-    private static let originalVideoCodecs: Set<FourCharCode> = [
-        "hvc1", "hev1", "apcn", "apch", "apcs", "ap4h"
-    ].reduce(into: []) { $0.insert(fourCC($1)) }
-
-    private static func isCameraMetadata(_ item: AVMetadataItem) -> Bool {
-        let raw = (item.identifier?.rawValue ?? "") + " " + (item.commonKey?.rawValue ?? "")
-        let blob = raw.lowercased()
-        return blob.contains("make") || blob.contains("model") || blob.contains("software")
-            || blob.contains("creationdate") || blob.contains("location")
-    }
-
-    private static func fourCC(_ text: String) -> FourCharCode {
-        text.utf8.reduce(0) { ($0 << 8) + FourCharCode($1) }
-    }
-}
-
 private final class VideoCell: UICollectionViewCell {
     private let thumbnail = UIImageView()
     private let caption = UILabel()
-    private let qualityBadge = UILabel()
-    private let reloadButton = UIButton(type: .system)
     private let checkmark = UIImageView()
-    var onReload: ((URL) -> Void)?
     private var showsSelection = false
-    private var qualityTask: Task<Void, Never>?
-    private var qualityURL: URL?
-    private var resolutionLabel: String?
-    private var marksDegraded = false
 
     override var isSelected: Bool {
         didSet { updateCheckmark() }
@@ -1767,7 +1667,6 @@ private final class VideoCell: UICollectionViewCell {
 
     func setSelectionMode(_ enabled: Bool) {
         showsSelection = enabled
-        reloadButton.isHidden = enabled
         updateCheckmark()
     }
 
@@ -1794,29 +1693,6 @@ private final class VideoCell: UICollectionViewCell {
         caption.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(thumbnail)
         contentView.addSubview(caption)
-        qualityBadge.font = .systemFont(ofSize: 11, weight: .semibold)
-        qualityBadge.textColor = .white
-        qualityBadge.textAlignment = .center
-        qualityBadge.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-        qualityBadge.layer.cornerRadius = 4
-        qualityBadge.layer.masksToBounds = true
-        qualityBadge.isHidden = true
-        qualityBadge.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(qualityBadge)
-        let reloadSymbol = UIImage(systemName: "arrow.clockwise",
-                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
-        reloadButton.setImage(reloadSymbol, for: .normal)
-        reloadButton.tintColor = .white
-        reloadButton.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-        reloadButton.layer.cornerRadius = 14
-        reloadButton.accessibilityLabel = "Заменить файл"
-        reloadButton.translatesAutoresizingMaskIntoConstraints = false
-        reloadButton.addAction(UIAction { [weak self] _ in
-            guard let url = self?.mediaURL else { return }
-            ButtonHaptics.shared.play()
-            self?.onReload?(url)
-        }, for: .touchUpInside)
-        contentView.addSubview(reloadButton)
         checkmark.translatesAutoresizingMaskIntoConstraints = false
         checkmark.contentMode = .scaleAspectFit
         checkmark.tintColor = .systemBlue
@@ -1826,14 +1702,6 @@ private final class VideoCell: UICollectionViewCell {
             checkmark.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
             checkmark.widthAnchor.constraint(equalToConstant: 26),
             checkmark.heightAnchor.constraint(equalToConstant: 26),
-            qualityBadge.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
-            qualityBadge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
-            qualityBadge.heightAnchor.constraint(equalToConstant: 18),
-            qualityBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
-            reloadButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
-            reloadButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
-            reloadButton.widthAnchor.constraint(equalToConstant: 28),
-            reloadButton.heightAnchor.constraint(equalToConstant: 28),
             thumbnail.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             thumbnail.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             thumbnail.topAnchor.constraint(equalTo: contentView.topAnchor),
@@ -1851,16 +1719,10 @@ private final class VideoCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         task?.cancel()
-        qualityTask?.cancel()
         generator?.cancelAllCGImageGeneration()
         thumbnail.image = nil
         caption.text = nil
-        qualityBadge.isHidden = true
         mediaURL = nil
-        qualityURL = nil
-        resolutionLabel = nil
-        marksDegraded = false
-        onReload = nil
         setSelectionMode(false)
     }
 
@@ -1871,11 +1733,9 @@ private final class VideoCell: UICollectionViewCell {
             generator?.cancelAllCGImageGeneration()
             mediaURL = video.url
             caption.text = nil
-            qualityBadge.isHidden = true
             accessibilityLabel = (video.isVideo ? "Видео, " : "Фото, ") + date
             thumbnail.image = ThumbnailCache.images.object(forKey: video.url as NSURL)
         }
-        loadQualityBadge(for: video, date: date)
         if thumbnail.image != nil {
             if video.isVideo, caption.text == nil {
                 loadDuration(of: video)
@@ -1911,7 +1771,7 @@ private final class VideoCell: UICollectionViewCell {
             if let seconds = try? await duration.seconds, seconds.isFinite, self?.mediaURL == url {
                 let text = Self.durationText(seconds)
                 self?.caption.text = text
-                self?.refreshAccessibility(date: date, duration: text)
+                self?.accessibilityLabel = "Видео, " + date + ", " + text
             }
             if let image = try? await frame.image {
                 let poster = UIImage(cgImage: image)
@@ -1931,39 +1791,8 @@ private final class VideoCell: UICollectionViewCell {
             guard self?.mediaURL == url else { return }
             let text = Self.durationText(seconds)
             self?.caption.text = text
-            self?.refreshAccessibility(date: date, duration: text)
+            self?.accessibilityLabel = "Видео, " + date + ", " + text
         }
-    }
-
-    private func loadQualityBadge(for media: SavedMedia, date: String) {
-        guard qualityURL != media.url else { return }
-        qualityURL = media.url
-        resolutionLabel = nil
-        marksDegraded = false
-        qualityBadge.isHidden = true
-        let url = media.url
-        qualityTask?.cancel()
-        qualityTask = Task { [weak self] in
-            let badge = await ImportedQuality.badge(for: media)
-            guard !Task.isCancelled, self?.mediaURL == url else { return }
-            self?.resolutionLabel = badge?.label
-            self?.marksDegraded = badge?.degraded == true
-            self?.qualityBadge.text = badge.map { " \($0.label) " }
-            self?.qualityBadge.backgroundColor = badge?.degraded == true
-                ? UIColor.systemOrange.withAlphaComponent(0.92)
-                : UIColor.black.withAlphaComponent(0.55)
-            self?.qualityBadge.isHidden = badge == nil
-            self?.refreshAccessibility(date: date)
-        }
-    }
-
-    private func refreshAccessibility(date: String, duration: String? = nil) {
-        let isVideo = mediaURL.flatMap { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .movie) } == true
-        var text = (isVideo ? "Видео, " : "Фото, ") + date
-        if let resolutionLabel { text += ", " + resolutionLabel }
-        if let duration = duration ?? caption.text, !duration.isEmpty { text += ", " + duration }
-        if marksDegraded { text += ", сжатое качество" }
-        accessibilityLabel = text
     }
 
     private static func durationText(_ seconds: Double) -> String {
@@ -2022,6 +1851,7 @@ final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecogn
     override var player: AVPlayer? {
         get { super.player }
         set {
+            newValue?.isMuted = true
             super.player = newValue
             observePresentationSize()
         }
