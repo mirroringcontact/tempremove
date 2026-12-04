@@ -1,6 +1,6 @@
 # JustCamera — agent guide
 
-iOS camera app (Swift / UIKit). One Xcode project, `JustCamera.xcodeproj`, developed on `master` only. Do not create a feature branch.
+iOS camera app (Swift / UIKit). One Xcode project, `JustCamera.xcodeproj`, developed on `master` only. Do not create a feature branch. After each finished change, commit on `master` and push to `JustCamera/master`. Do not force-push.
 
 Graphify repo `mirroringcontact/tempremove`. A graph answer is a snapshot: if its `commitSha` differs from `git rev-parse HEAD`, or the tree is dirty, re-read the local symbol before editing. Start a new chat when the thread gets long. History is resent on every turn.
 

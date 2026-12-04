@@ -1,0 +1,13 @@
+---
+description: Commit and push every finished change on master
+alwaysApply: true
+---
+
+# Commit and push
+
+After each finished change in this project, commit on `master` and push to `JustCamera/master`.
+
+- One commit per change. The message says why.
+- Push that commit. Do not force-push.
+- Do not commit secrets, lock codes, or files the user did not want included.
+- Leave unrelated dirty files out of the commit.
