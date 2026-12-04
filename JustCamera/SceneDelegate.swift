@@ -17,6 +17,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Use this method to optionally configure and attach the UIWindow `window` to the provided UIWindowScene `scene`.
         // If using a storyboard, the `window` property will automatically be initialized and attached to the scene.
         // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
+        RealmMediaStore.reclaimDisk()
         guard let windowScene = scene as? UIWindowScene, let window else { return }
         let screen = windowScene.screen
         window.frame = windowScene.coordinateSpace.convert(screen.bounds, from: screen.coordinateSpace)
@@ -92,6 +93,8 @@ final class CameraDisplayView: UIView {
         return imageView
     }()
     private let mediaPlayerLayer = AVPlayerLayer()
+    /// Clips library video to the 16:9 stage so cropped fill never spills outside it.
+    private let mediaContainer = CALayer()
     private var photoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
     private var videoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
     private var videoQuarterTurns = 0
@@ -111,7 +114,10 @@ final class CameraDisplayView: UIView {
         mediaPlayerLayer.videoGravity = .resize
         mediaPlayerLayer.backgroundColor = UIColor.black.cgColor
         mediaPlayerLayer.isHidden = true
-        layer.addSublayer(mediaPlayerLayer)
+        mediaContainer.masksToBounds = true
+        mediaContainer.isHidden = true
+        layer.addSublayer(mediaContainer)
+        mediaContainer.addSublayer(mediaPlayerLayer)
         addSubview(photoView)
     }
 
@@ -139,6 +145,7 @@ final class CameraDisplayView: UIView {
         photoView.isHidden = false
         mediaPlayerLayer.player = nil
         mediaPlayerLayer.isHidden = true
+        mediaContainer.isHidden = true
         displayLayer.isHidden = true
         clipsToBounds = true
         setNeedsLayout()
@@ -154,6 +161,7 @@ final class CameraDisplayView: UIView {
         photoView.isHidden = true
         mediaPlayerLayer.player = player
         mediaPlayerLayer.isHidden = false
+        mediaContainer.isHidden = false
         displayLayer.isHidden = true
         clipsToBounds = true
         setNeedsLayout()
@@ -169,30 +177,60 @@ final class CameraDisplayView: UIView {
         setNeedsLayout()
     }
 
+    /// Largest 16:9 rect centered on the TV surface. Library media is staged
+    /// here so its size is always 16:9 regardless of the mirrored canvas.
+    private var stageRect: CGRect {
+        let aspect: CGFloat = 16.0 / 9.0
+        var width = bounds.width
+        var height = width / aspect
+        if height > bounds.height {
+            height = bounds.height
+            width = height * aspect
+        }
+        return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2,
+                      width: width, height: height)
+    }
+
     private func layoutPhoto() {
         guard let image = photoView.image, photoViewport.width > 0, photoViewport.height > 0 else {
-            photoView.frame = bounds
+            photoView.frame = stageRect
             return
         }
         let visible = CGSize(width: image.size.width * photoViewport.width,
                              height: image.size.height * photoViewport.height)
-        photoView.frame = Self.frame(for: visible, viewport: photoViewport, in: bounds)
+        photoView.frame = Self.frame(for: visible, viewport: photoViewport, in: stageRect)
     }
 
     private func layoutVideo() {
+        let stage = stageRect
+        mediaContainer.frame = stage
+        let local = CGRect(origin: .zero, size: stage.size)
         let native = mediaPlayerLayer.player?.currentItem?.presentationSize ?? .zero
         guard native.width > 0, native.height > 0, videoViewport.width > 0, videoViewport.height > 0 else {
-            mediaPlayerLayer.videoGravity = .resizeAspect
+            mediaPlayerLayer.videoGravity = .resizeAspectFill
             mediaPlayerLayer.setAffineTransform(.identity)
-            mediaPlayerLayer.frame = bounds
+            mediaPlayerLayer.frame = local
             return
         }
         let turns = videoQuarterTurns
         let oriented = turns % 2 == 1 ? CGSize(width: native.height, height: native.width) : native
         mediaPlayerLayer.videoGravity = .resize
-        let visible = CGSize(width: oriented.width * videoViewport.width,
-                             height: oriented.height * videoViewport.height)
-        let full = Self.frame(for: visible, viewport: videoViewport, in: bounds)
+        // Wider than 16:9: crop the sides symmetrically so the stage is fully
+        // covered with no black bars. Narrower (portrait): keep the whole frame
+        // fitted by height instead of blowing it up to 16:9.
+        let visibleAspect = (oriented.width * videoViewport.width) / max(oriented.height * videoViewport.height, 1)
+        let stageAspect = stage.width / max(stage.height, 1)
+        var fill = videoViewport
+        if visibleAspect > stageAspect {
+            let fraction = stageAspect / visibleAspect
+            fill = CGRect(x: videoViewport.minX + videoViewport.width * (1 - fraction) / 2,
+                          y: videoViewport.minY,
+                          width: videoViewport.width * fraction,
+                          height: videoViewport.height)
+        }
+        let visible = CGSize(width: oriented.width * fill.width,
+                             height: oriented.height * fill.height)
+        let full = Self.frame(for: visible, viewport: fill, in: local)
         let nativeSize = turns % 2 == 1 ? CGSize(width: full.height, height: full.width) : full.size
         mediaPlayerLayer.bounds = CGRect(origin: .zero, size: nativeSize)
         mediaPlayerLayer.position = CGPoint(x: full.midX, y: full.midY)
@@ -225,6 +263,7 @@ final class CameraDisplayView: UIView {
         photoView.isHidden = true
         mediaPlayerLayer.player = nil
         mediaPlayerLayer.isHidden = true
+        mediaContainer.isHidden = true
         displayLayer.isHidden = false
         clipsToBounds = false
         setNeedsLayout()

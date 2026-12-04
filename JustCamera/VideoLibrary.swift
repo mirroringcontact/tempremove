@@ -41,11 +41,23 @@ enum VideoLibrary {
         UserDefaults.standard.set(user.storageName, forKey: accountKey)
     }
 
+    /// New files inherit the folder's protection: unreadable while the phone is locked,
+    /// and the folder stays part of the device backup so media survives a restore.
+    private static func protect(_ url: URL) {
+        try? FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen],
+                                               ofItemAtPath: url.path)
+        var folder = url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = false
+        try? folder.setResourceValues(values)
+    }
+
     private static func directory(_ name: String) throws -> URL {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                appropriateFor: nil, create: true)
         let url = root.appendingPathComponent(name, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        protect(url)
         return url
     }
 
@@ -58,6 +70,7 @@ enum VideoLibrary {
         if shouldMigrate { try migrateLegacyLibrary() }
         let folder = try directory("Accounts").appendingPathComponent(account, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        protect(folder)
         return folder
     }
 
@@ -66,6 +79,7 @@ enum VideoLibrary {
         let legacy = try directory("Videos")
         let owner = try directory("Accounts").appendingPathComponent(LibraryUser.owner.storageName, isDirectory: true)
         try FileManager.default.createDirectory(at: owner, withIntermediateDirectories: true)
+        protect(owner)
         let files = try FileManager.default.contentsOfDirectory(at: legacy, includingPropertiesForKeys: [.isRegularFileKey])
         for file in files {
             let values = try file.resourceValues(forKeys: [.isRegularFileKey])
@@ -80,40 +94,103 @@ enum VideoLibrary {
         try directory("RecordingStaging").appendingPathComponent(UUID().uuidString + ".mp4")
     }
 
+    private static func currentAccountName() -> String {
+        lock.lock()
+        defer { lock.unlock() }
+        return signedInAccount
+    }
+
+    private static func accountDirectory(_ account: String) throws -> URL {
+        _ = try libraryDirectory()
+        let folder = try directory("Accounts").appendingPathComponent(account, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        protect(folder)
+        return folder
+    }
+
     static func save(_ source: URL) throws {
-        let destination = try libraryDirectory().appendingPathComponent(source.lastPathComponent)
-        try FileManager.default.moveItem(at: source, to: destination)
+        _ = try RealmMediaStore.ingest(fileAt: source, account: currentAccountName(), addedAt: Date())
+        try? FileManager.default.removeItem(at: source)
         DispatchQueue.main.async { NotificationCenter.default.post(name: didChange, object: nil) }
     }
 
     static func videos() throws -> [SavedMedia] {
-        try FileManager.default.contentsOfDirectory(at: libraryDirectory(),
-                                                    includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey])
-            .filter { url in
-                guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
-                return type.conforms(to: .movie) || type.conforms(to: .image)
-            }
-            .compactMap { url in
-                let values = try url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey])
-                guard values.isRegularFile == true else { return nil }
-                let added = values.contentModificationDate ?? values.creationDate ?? .distantPast
-                return SavedMedia(url: url, date: added)
-            }
-            .sorted { $0.date > $1.date }
+        RealmMediaStore.reclaimDisk()
+        // Anything still lying as a plain file moves into the encrypted store first.
+        let owner = try accountDirectory(LibraryUser.owner.storageName)
+        let guest = try accountDirectory(LibraryUser.guest.storageName)
+        try RealmMediaStore.migratePlaintext(in: [
+            (folder: owner, account: LibraryUser.owner.storageName),
+            (folder: guest, account: LibraryUser.guest.storageName)
+        ])
+        return try RealmMediaStore.list(account: currentAccountName()).map { media in
+            SavedMedia(url: try RealmMediaStore.materializedURL(for: media), date: media.addedAt)
+        }
     }
 
     static func importItem(from asset: PHAsset,
                            reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
+        if asset.mediaType == .video {
+            try await importVideoAsset(asset, reportProgress: reportProgress)
+        } else {
+            try await importResource(asset, reportProgress: reportProgress)
+        }
+    }
+
+    /// Reads the original file through PhotoKit, not NSItemProvider. The picker helper
+    /// dies on large videos (`Couldn't communicate with a helper application`).
+    private static func importVideoAsset(_ asset: PHAsset,
+                                         reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
+        let progress = Progress(totalUnitCount: 1000)
+        reportProgress(progress)
+        let options = PHVideoRequestOptions()
+        options.version = .original
+        options.deliveryMode = .highQualityFormat
+        options.isNetworkAccessAllowed = true
+        options.progressHandler = { value, _, _, _ in
+            progress.completedUnitCount = Int64(min(1, max(0, value)) * 900)
+        }
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { avAsset, _, info in
+                    if let error = info?[PHImageErrorKey] as? Error {
+                        continuation.resume(throwing: error)
+                        return
+                    }
+                    if info?[PHImageCancelledKey] as? Bool == true {
+                        continuation.resume(throwing: CocoaError(.userCancelled))
+                        return
+                    }
+                    guard let url = (avAsset as? AVURLAsset)?.url else {
+                        continuation.resume(throwing: CocoaError(.fileReadUnknown))
+                        return
+                    }
+                    do {
+                        _ = try RealmMediaStore.ingest(fileAt: url, account: currentAccountName(), addedAt: Date())
+                        progress.completedUnitCount = 1000
+                        continuation.resume()
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } catch {
+            try await importResource(asset, reportProgress: reportProgress)
+        }
+    }
+
+    private static func importResource(_ asset: PHAsset,
+                                       reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
         let resources = PHAssetResource.assetResources(for: asset)
-        let preferred: PHAssetResourceType = asset.mediaType == .video ? .fullSizeVideo : .fullSizePhoto
-        let fallback: PHAssetResourceType = asset.mediaType == .video ? .video : .photo
-        guard let resource = resources.first(where: { $0.type == preferred })
-            ?? resources.first(where: { $0.type == fallback }) else { throw CocoaError(.fileReadUnknown) }
+        let preferredTypes: [PHAssetResourceType] = asset.mediaType == .video
+            ? [.fullSizeVideo, .video, .pairedVideo]
+            : [.fullSizePhoto, .photo]
+        guard let resource = preferredTypes.compactMap({ type in resources.first(where: { $0.type == type }) }).first
+            else { throw CocoaError(.fileReadUnknown) }
         let type = UTType(resource.uniformTypeIdentifier)
         let ext = type?.preferredFilenameExtension ?? URL(fileURLWithPath: resource.originalFilename).pathExtension
         let filename = UUID().uuidString + "." + ext
         let staging = try directory("RecordingStaging").appendingPathComponent(filename)
-        let destination = try libraryDirectory().appendingPathComponent(filename)
         let progress = Progress(totalUnitCount: 1000)
         reportProgress(progress)
         let options = PHAssetResourceRequestOptions()
@@ -126,13 +203,7 @@ enum VideoLibrary {
                 do {
                     defer { try? FileManager.default.removeItem(at: staging) }
                     if let error { throw error }
-                    // Library order follows when the file arrived here, not when it was shot.
-                    let added = Date()
-                    try FileManager.default.setAttributes([.creationDate: added, .modificationDate: added],
-                                                          ofItemAtPath: staging.path)
-                    try FileManager.default.moveItem(at: staging, to: destination)
-                    try FileManager.default.setAttributes([.creationDate: added, .modificationDate: added],
-                                                          ofItemAtPath: destination.path)
+                    _ = try RealmMediaStore.ingest(fileAt: staging, account: currentAccountName(), addedAt: Date())
                     progress.completedUnitCount = 1000
                     continuation.resume()
                 } catch { continuation.resume(throwing: error) }
@@ -143,25 +214,68 @@ enum VideoLibrary {
     /// The Photos fetch skips hidden items even when asked to include them. The picker can still hand over the file the user selected.
     static func importProvider(_ provider: NSItemProvider,
                                reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
-        let identifiers = provider.registeredTypeIdentifiers
-        let type = identifiers.first { UTType($0)?.conforms(to: .movie) == true }
-            ?? identifiers.first { UTType($0)?.conforms(to: .image) == true }
-            ?? identifiers.first
-        guard let type else { throw CocoaError(.fileReadUnknown) }
+        let identifiers = Self.providerTypeIdentifiers(for: provider)
+        guard !identifiers.isEmpty else { throw CocoaError(.fileReadUnknown) }
+        var lastError: Error?
+        for type in identifiers {
+            do {
+                try await loadProvider(provider, type: type, reportProgress: reportProgress)
+                return
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? CocoaError(.fileReadUnknown)
+    }
+
+    /// Only concrete public types. Generic `public.movie` / `public.audiovisual-content`
+    /// let Photos pick a private transcode like `mail-movie-export`, which crashes the helper.
+    private static func providerTypeIdentifiers(for provider: NSItemProvider) -> [String] {
+        let skip = { (identifier: String) -> Bool in
+            identifier.hasPrefix("com.apple.private")
+                || identifier.contains("export")
+                || identifier == UTType.movie.identifier
+                || identifier == UTType.audiovisualContent.identifier
+                || identifier == UTType.image.identifier
+                || identifier == UTType.item.identifier
+                || identifier == UTType.data.identifier
+                || identifier == UTType.content.identifier
+        }
+        let registered = provider.registeredTypeIdentifiers.filter { !skip($0) }
+        let preferred = [
+            UTType.quickTimeMovie.identifier,
+            UTType.mpeg4Movie.identifier,
+            UTType.heic.identifier,
+            UTType.heif.identifier,
+            UTType.jpeg.identifier,
+            UTType.png.identifier,
+            UTType.tiff.identifier,
+            UTType.gif.identifier
+        ]
+        var ordered: [String] = []
+        for identifier in preferred where registered.contains(identifier) && !ordered.contains(identifier) {
+            ordered.append(identifier)
+        }
+        for identifier in registered where !ordered.contains(identifier) {
+            let type = UTType(identifier)
+            if type?.conforms(to: .audiovisualContent) == true || type?.conforms(to: .image) == true {
+                ordered.append(identifier)
+            }
+        }
+        return ordered
+    }
+
+    private static func loadProvider(_ provider: NSItemProvider, type: String,
+                                     reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let progress = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
                 do {
                     if let error { throw error }
                     guard let url else { throw CocoaError(.fileReadUnknown) }
-                    let ext = url.pathExtension.isEmpty
-                        ? (UTType(type)?.preferredFilenameExtension ?? "dat")
-                        : url.pathExtension
-                    let filename = UUID().uuidString + "." + ext
-                    let destination = try libraryDirectory().appendingPathComponent(filename)
-                    try FileManager.default.copyItem(at: url, to: destination)
-                    let added = Date()
-                    try FileManager.default.setAttributes([.creationDate: added, .modificationDate: added],
-                                                          ofItemAtPath: destination.path)
+                    // Ingest from Photos' temp file directly: the URL is valid until
+                    // this callback returns, and a staging copy would need another
+                    // full-size duplicate on disk.
+                    _ = try RealmMediaStore.ingest(fileAt: url, account: currentAccountName(), addedAt: Date())
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)
@@ -169,6 +283,125 @@ enum VideoLibrary {
             }
             reportProgress(progress)
         }
+    }
+
+    static func saveEditedVideo(source: URL, start: Double, end: Double, crop: CGRect?, muted: Bool,
+                                replacingOriginal: Bool = false,
+                                reportProgress: @escaping @Sendable (Double) -> Void) async throws {
+        let asset = AVURLAsset(url: source)
+        let duration = try await asset.load(.duration).seconds
+        guard duration.isFinite, duration > 0.2 else { throw CocoaError(.fileReadUnknown) }
+        let clipStart = max(0, min(start, duration - 0.1))
+        let clipEnd = max(clipStart + 0.1, min(end, duration))
+        let range = CMTimeRange(start: CMTime(seconds: clipStart, preferredTimescale: 600),
+                                end: CMTime(seconds: clipEnd, preferredTimescale: 600))
+        let composition = AVMutableComposition()
+        guard let sourceVideo = try await asset.loadTracks(withMediaType: .video).first,
+              let videoTrack = composition.addMutableTrack(withMediaType: .video,
+                                                           preferredTrackID: kCMPersistentTrackID_Invalid)
+        else { throw CocoaError(.fileReadUnknown) }
+        try videoTrack.insertTimeRange(range, of: sourceVideo, at: .zero)
+        if !muted, let sourceAudio = try await asset.loadTracks(withMediaType: .audio).first,
+           let audioTrack = composition.addMutableTrack(withMediaType: .audio,
+                                                         preferredTrackID: kCMPersistentTrackID_Invalid) {
+            try? audioTrack.insertTimeRange(range, of: sourceAudio, at: .zero)
+        }
+
+        let naturalSize = try await sourceVideo.load(.naturalSize)
+        let preferred = try await sourceVideo.load(.preferredTransform)
+        let displayRect = CGRect(origin: .zero, size: naturalSize).applying(preferred)
+        let displaySize = CGSize(width: abs(displayRect.width), height: abs(displayRect.height))
+        guard displaySize.width > 1, displaySize.height > 1 else { throw CocoaError(.fileReadUnknown) }
+        func even(_ value: CGFloat) -> CGFloat { CGFloat(max(2, Int(value.rounded()) & ~1)) }
+
+        var renderSize = CGSize(width: even(displaySize.width), height: even(displaySize.height))
+        var transform = preferred.concatenating(CGAffineTransform(translationX: -displayRect.minX,
+                                                                  y: -displayRect.minY))
+        if let crop {
+            let pixels = CGRect(x: crop.minX * displaySize.width, y: crop.minY * displaySize.height,
+                                width: crop.width * displaySize.width, height: crop.height * displaySize.height)
+                .intersection(CGRect(origin: .zero, size: displaySize))
+            if !pixels.isNull, pixels.width > 1, pixels.height > 1 {
+                renderSize = CGSize(width: even(pixels.width), height: even(pixels.height))
+                transform = transform.concatenating(CGAffineTransform(translationX: -pixels.minX,
+                                                                      y: -pixels.minY))
+            }
+        }
+
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = CMTimeRange(start: .zero, duration: range.duration)
+        let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
+        layerInstruction.setTransform(transform, at: .zero)
+        instruction.layerInstructions = [layerInstruction]
+        let videoComposition = AVMutableVideoComposition()
+        videoComposition.instructions = [instruction]
+        videoComposition.renderSize = renderSize
+        let frameRate = try await sourceVideo.load(.nominalFrameRate)
+        videoComposition.frameDuration = CMTime(value: 1, timescale: frameRate > 1 ? Int32(frameRate.rounded()) : 30)
+
+        let destination = try directory("RecordingStaging")
+            .appendingPathComponent(".editing-\(UUID().uuidString).mp4")
+        let originalID = replacingOriginal ? RealmMediaStore.mediaID(forFileURL: source) : nil
+        guard let session = AVAssetExportSession(asset: composition,
+                                                 presetName: AVAssetExportPresetHighestQuality)
+        else { throw CocoaError(.fileWriteUnknown) }
+        session.outputURL = destination
+        session.outputFileType = .mp4
+        session.videoComposition = videoComposition
+        let polling = Task {
+            while !Task.isCancelled {
+                reportProgress(Double(session.progress))
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                session.exportAsynchronously {
+                    switch session.status {
+                    case .completed:
+                        continuation.resume()
+                    case .cancelled:
+                        continuation.resume(throwing: CancellationError())
+                    default:
+                        continuation.resume(throwing: session.error ?? CocoaError(.fileWriteUnknown))
+                    }
+                }
+            }
+        } catch {
+            polling.cancel()
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        polling.cancel()
+        reportProgress(1)
+        do {
+            if let originalID {
+                try RealmMediaStore.replaceContents(of: originalID, fileAt: destination)
+                ThumbnailCache.images.removeObject(forKey: source as NSURL)
+            } else {
+                _ = try RealmMediaStore.ingest(fileAt: destination, account: currentAccountName(), addedAt: Date())
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        try? FileManager.default.removeItem(at: destination)
+        DispatchQueue.main.async { NotificationCenter.default.post(name: didChange, object: nil) }
+    }
+
+    static func saveEditedPhoto(_ image: UIImage, replacing original: URL? = nil) throws {
+        guard let data = image.jpegData(compressionQuality: 0.92) else { throw CocoaError(.fileWriteUnknown) }
+        let staging = try directory("RecordingStaging")
+            .appendingPathComponent(".editing-\(UUID().uuidString).jpg")
+        try data.write(to: staging, options: .atomic)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        if let original, let originalID = RealmMediaStore.mediaID(forFileURL: original) {
+            try RealmMediaStore.replaceContents(of: originalID, fileAt: staging)
+            ThumbnailCache.images.removeObject(forKey: original as NSURL)
+        } else {
+            _ = try RealmMediaStore.ingest(fileAt: staging, account: currentAccountName(), addedAt: Date())
+        }
+        DispatchQueue.main.async { NotificationCenter.default.post(name: didChange, object: nil) }
     }
 
     static func exportToHiddenPhotos(_ url: URL) async throws {
@@ -204,6 +437,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     private var titleAvoidsSelect: NSLayoutConstraint?
     private let importButton = UIButton()
     private let selectButton = UIButton()
+    private let shareRealmButton = UIButton()
     private let saveButton = UIButton()
     private let deleteButton = UIButton()
     private let importStatus = UIStackView()
@@ -220,6 +454,11 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     private var isPaging = false
     private var pageLoadID = 0
     private var pagePan: UIPanGestureRecognizer?
+    private var pagePreview: UIImageView?
+    private var pagePreviewDelta = 0
+    private var pageBackdrop: UIView?
+    private var pagePreviewObservation: NSKeyValueObservation?
+    private var pagePreviewTimeout: DispatchWorkItem?
     private weak var videoViewer: LibraryPlayerViewController?
     private weak var photoViewer: PhotoViewController?
     private weak var playbackCamera: ViewController?
@@ -306,6 +545,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         closeButton.accessibilityLabel = "Закрыть библиотеку"
         configure(importButton, title: "Импорт", action: #selector(importMedia))
         configure(selectButton, title: "Выбрать", action: #selector(selectionButtonClicked))
+        configure(shareRealmButton, title: "Realm", symbol: "square.and.arrow.up", action: #selector(shareRealm))
+        shareRealmButton.accessibilityLabel = "Поделиться базой Realm"
         configure(saveButton, title: "Сохранить", symbol: "square.and.arrow.down", action: #selector(saveSelection))
         configure(deleteButton, symbol: "trash", action: #selector(confirmDeletion))
         deleteButton.configuration?.baseForegroundColor = .systemRed
@@ -325,7 +566,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         view.addSubview(topShade)
         let spacer = UIView()
         spacer.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
-        let row = UIStackView(arrangedSubviews: [closeButton, spacer, importButton, selectButton])
+        let row = UIStackView(arrangedSubviews: [closeButton, spacer, importButton, selectButton, shareRealmButton])
         row.spacing = 12
         row.alignment = .center
         let progressRow = UIStackView(arrangedSubviews: [importSpinner, importLabel])
@@ -429,6 +670,12 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
                 applyItems(items)
             } catch {
                 guard !Task.isCancelled else { return }
+                NSLog("Library open failed: %@", String(describing: error))
+                if let support = try? FileManager.default.url(for: .applicationSupportDirectory,
+                                                               in: .userDomainMask, appropriateFor: nil, create: true) {
+                    try? String(describing: error).write(to: support.appendingPathComponent("last-library-error.txt"),
+                                                         atomically: true, encoding: .utf8)
+                }
                 self?.message.text = "Не удалось открыть библиотеку.\n" + error.localizedDescription
             }
         }
@@ -711,8 +958,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             if offset < 0, !canStep(1) { offset *= 0.3 }
             if offset > 0, !canStep(-1) { offset *= 0.3 }
             host.transform = CGAffineTransform(translationX: offset, y: 0)
+            updatePagePreview(host: host, offset: offset)
         case .cancelled, .failed:
-            UIView.animate(withDuration: 0.2) { host.transform = .identity }
+            snapBackPage(host: host)
         case .ended:
             let velocity = gesture.velocity(in: container).x
             let projected = translation + velocity * 0.12
@@ -722,12 +970,120 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             else if projected >= threshold, canStep(-1) { delta = -1 }
             else { delta = 0 }
             guard delta != 0 else {
-                UIView.animate(withDuration: 0.2) { host.transform = .identity }
+                snapBackPage(host: host)
                 return
             }
             commitPage(delta: delta, host: host)
         default:
             break
+        }
+    }
+
+    /// The next page travels next to the current one while dragging, like in Photos.
+    private func updatePagePreview(host: UIView, offset: CGFloat) {
+        ensurePageBackdrop(host: host)
+        guard offset != 0 else {
+            removePagePreview()
+            return
+        }
+        let delta = offset < 0 ? 1 : -1
+        guard canStep(delta) else {
+            pagePreviewTimeout?.cancel()
+            pagePreviewTimeout = nil
+            pagePreviewObservation = nil
+            pagePreview?.removeFromSuperview()
+            pagePreview = nil
+            pagePreviewDelta = 0
+            return
+        }
+        if pagePreview == nil || pagePreviewDelta != delta {
+            createPagePreview(delta: delta, host: host)
+        }
+        let width = host.bounds.width
+        pagePreview?.transform = CGAffineTransform(translationX: offset + (delta > 0 ? width : -width), y: 0)
+    }
+
+    private func ensurePageBackdrop(host: UIView) {
+        guard pageBackdrop == nil, let container = host.superview else { return }
+        let backdrop = UIView()
+        backdrop.backgroundColor = .black
+        backdrop.bounds = host.bounds
+        backdrop.center = host.center
+        container.insertSubview(backdrop, belowSubview: host)
+        pageBackdrop = backdrop
+    }
+
+    private func createPagePreview(delta: Int, host: UIView) {
+        pagePreviewTimeout?.cancel()
+        pagePreviewTimeout = nil
+        pagePreviewObservation = nil
+        pagePreview?.removeFromSuperview()
+        pagePreview = nil
+        guard let container = host.superview, let playbackIndex,
+              videos.indices.contains(playbackIndex + delta) else { return }
+        let item = videos[playbackIndex + delta]
+        let preview = UIImageView()
+        preview.backgroundColor = .black
+        preview.contentMode = .scaleAspectFit
+        preview.bounds = host.bounds
+        preview.center = host.center
+        container.insertSubview(preview, belowSubview: host)
+        pagePreview = preview
+        pagePreviewDelta = delta
+        if item.isVideo {
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: item.url))
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 900, height: 900)
+            Task { [weak preview] in
+                guard let frame = try? await generator.image(at: .zero).image else { return }
+                let image = UIImage(cgImage: frame)
+                DispatchQueue.main.async { preview?.image = image }
+            }
+        } else {
+            Task { [weak preview] in
+                let image = await Task.detached { MediaImage.load(item.url, maximumDimension: 2048) }.value
+                guard let image else { return }
+                DispatchQueue.main.async { preview?.image = image }
+            }
+        }
+    }
+
+    private func snapBackPage(host: UIView) {
+        let width = host.bounds.width
+        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) {
+            host.transform = .identity
+            if let preview = self.pagePreview {
+                preview.transform = CGAffineTransform(translationX: self.pagePreviewDelta > 0 ? width : -width, y: 0)
+            }
+        } completion: { _ in
+            self.removePagePreview()
+        }
+    }
+
+    private func removePagePreview() {
+        pagePreviewTimeout?.cancel()
+        pagePreviewTimeout = nil
+        pagePreviewObservation = nil
+        pagePreview?.removeFromSuperview()
+        pagePreview = nil
+        pagePreviewDelta = 0
+        pageBackdrop?.removeFromSuperview()
+        pageBackdrop = nil
+    }
+
+    /// Keep the still of the next video on screen until its first real frame shows, so the page does not flash black.
+    private func keepPagePreviewUntilReady(isVideo: Bool) {
+        guard isVideo, let preview = pagePreview, let viewer = videoViewer else {
+            removePagePreview()
+            return
+        }
+        preview.superview?.bringSubviewToFront(preview)
+        let timeout = DispatchWorkItem { [weak self] in self?.removePagePreview() }
+        pagePreviewTimeout = timeout
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: timeout)
+        pagePreviewObservation = viewer.observe(\.isReadyForDisplay, options: [.new]) { [weak self] controller, _ in
+            guard controller.isReadyForDisplay else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { self?.removePagePreview() }
         }
     }
 
@@ -739,48 +1095,34 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         resolveNeighbor(delta: delta) { [weak self] url, isVideo, index in
             guard let self, self.pageLoadID == load else { return }
             guard let url else {
-                UIView.animate(withDuration: 0.2) { host.transform = .identity }
+                self.snapBackPage(host: host)
                 self.isPaging = false
                 return
+            }
+            // A fast flick can commit before the drag created the neighbour still.
+            if self.pagePreview == nil || self.pagePreviewDelta != delta {
+                self.createPagePreview(delta: delta, host: host)
             }
             let width = host.bounds.width
+            self.pagePreview?.transform = CGAffineTransform(
+                translationX: host.transform.tx + (delta > 0 ? width : -width), y: 0)
             let exitX: CGFloat = delta > 0 ? -width : width
-            let enterX = -exitX
-            guard let snapshot = host.snapshotView(afterScreenUpdates: false), let container = host.superview else {
-                self.showPagedItem(url, isVideo: isVideo, index: index, host: host)
-                host.transform = .identity
-                self.isPaging = false
-                return
-            }
-            snapshot.bounds = host.bounds
-            snapshot.center = CGPoint(x: host.center.x - host.transform.tx, y: host.center.y - host.transform.ty)
-            snapshot.transform = host.transform
-            container.addSubview(snapshot)
-            let sameViewer = (isVideo && host === self.videoViewer?.view) || (!isVideo && host === self.photoViewer?.view)
-            let reveal = {
-                UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) {
-                    snapshot.transform = CGAffineTransform(translationX: exitX, y: 0)
-                    (sameViewer ? host : self.currentPageHost ?? host).transform = .identity
-                } completion: { _ in
-                    snapshot.removeFromSuperview()
-                    if !sameViewer { self.removePageHost(host) }
-                    self.isPaging = false
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut]) {
+                host.transform = CGAffineTransform(translationX: exitX, y: 0)
+                self.pagePreview?.transform = .identity
+            } completion: { _ in
+                let sameViewer = (isVideo && host === self.videoViewer?.view)
+                    || (!isVideo && host === self.photoViewer?.view)
+                if sameViewer {
+                    self.showPagedItem(url, isVideo: isVideo, index: index, host: host)
+                    host.transform = .identity
+                } else {
+                    self.presentPagedViewer(url, isVideo: isVideo, index: index, enterX: 0)
                 }
-            }
-            if sameViewer {
-                host.transform = CGAffineTransform(translationX: enterX, y: 0)
-                self.showPagedItem(url, isVideo: isVideo, index: index, host: host)
-                host.layoutIfNeeded()
-                reveal()
-            } else {
-                self.presentPagedViewer(url, isVideo: isVideo, index: index, enterX: enterX)
-                reveal()
+                self.keepPagePreviewUntilReady(isVideo: isVideo)
+                self.isPaging = false
             }
         }
-    }
-
-    private var currentPageHost: UIView? {
-        videoViewer?.view ?? photoViewer?.view
     }
 
     private func resolveNeighbor(delta: Int, completion: @escaping (URL?, Bool, Int) -> Void) {
@@ -839,7 +1181,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             }
             videoViewer?.showPagedVideo()
         } else if let image = MediaImage.load(url, maximumDimension: 4096) {
-            photoViewer?.showPagedImage(image)
+            photoViewer?.showPagedImage(image, url: url)
         }
     }
 
@@ -890,7 +1232,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             photoViewer = controller
             showAppOverlay(controller, animated: false)
             if let image = MediaImage.load(url, maximumDimension: 4096) {
-                controller.showPagedImage(image)
+                controller.showPagedImage(image, url: url)
             }
             controller.view.transform = CGAffineTransform(translationX: enterX, y: 0)
             attachPaging(to: controller.view)
@@ -902,19 +1244,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         keepPlaybackIndex = true
         playbackCamera?.closeLibraryVideo(animated: false)
         keepPlaybackIndex = false
-    }
-
-    private func removePageHost(_ host: UIView) {
-        if host === videoViewer?.view {
-            cameraCloseVideoForPaging()
-        } else if host === photoViewer?.view {
-            keepPlaybackIndex = true
-            photoViewer?.closeAppOverlay(animated: false)
-            photoViewer = nil
-            keepPlaybackIndex = false
-        } else {
-            host.removeFromSuperview()
-        }
     }
 
     @objc private func dragSelection(_ gesture: UIPanGestureRecognizer) {
@@ -1022,12 +1351,35 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         importButton.configuration?.title = isImporting ? "Импорт…" : "Импорт"
         importButton.isHidden = isSelectingVideos
         importButton.isEnabled = !isImporting && !isPerformingAction
+        shareRealmButton.isHidden = isSelectingVideos
+        shareRealmButton.isEnabled = !isImporting && !isPerformingAction
         titleAvoidsImport?.isActive = !importButton.isHidden
         titleAvoidsSelect?.isActive = importButton.isHidden
         saveButton.isEnabled = !selectedURLs.isEmpty && !isPerformingAction
         deleteButton.isEnabled = !selectedURLs.isEmpty && !isPerformingAction
         footer.isHidden = !isSelectingVideos
         view.setNeedsLayout()
+    }
+
+    @objc private func shareRealm() {
+        guard !isPerformingAction, !isImporting else { return }
+        ButtonHaptics.shared.play()
+        Task { [weak self] in
+            do {
+                let urls = try await Task.detached { try RealmMediaStore.exportRealmCopies() }.value
+                guard let self else { return }
+                guard !urls.isEmpty else {
+                    showResult("База Realm пока пуста.")
+                    return
+                }
+                let activity = UIActivityViewController(activityItems: urls, applicationActivities: nil)
+                activity.popoverPresentationController?.sourceView = shareRealmButton
+                activity.popoverPresentationController?.sourceRect = shareRealmButton.bounds
+                present(activity, animated: true)
+            } catch {
+                self?.showResult("Не удалось подготовить базу Realm.\n" + error.localizedDescription)
+            }
+        }
     }
 
     @objc private func importMedia() {
@@ -1040,7 +1392,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
                 showResult("Разрешите доступ к Фото в настройках")
                 return
             }
-            var configuration = PHPickerConfiguration()
+            var configuration = PHPickerConfiguration(photoLibrary: .shared())
             configuration.filter = .any(of: [.images, .videos])
             configuration.selectionLimit = 0
             configuration.preferredAssetRepresentationMode = .current
@@ -1104,13 +1456,16 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
                 }
                 do {
                     if let identifier = result.assetIdentifier, let asset = assets[identifier] {
-                        do {
-                            try await VideoLibrary.importItem(from: asset, reportProgress: report)
-                        } catch {
-                            try await VideoLibrary.importProvider(result.itemProvider, reportProgress: report)
-                        }
-                    } else {
+                        // Never fall back to NSItemProvider for a resolved asset: the Photos
+                        // helper crashes on large videos and masks the real PhotoKit error.
+                        try await VideoLibrary.importItem(from: asset, reportProgress: report)
+                    } else if result.itemProvider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
+                              !result.itemProvider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
                         try await VideoLibrary.importProvider(result.itemProvider, reportProgress: report)
+                    } else {
+                        throw NSError(domain: "Import", code: 1, userInfo: [
+                            NSLocalizedDescriptionKey: "Не удалось прочитать видео из Фото. Выбери его ещё раз — большой файл нельзя забирать через системный пикер."
+                        ])
                     }
                 } catch {
                     failures += 1
@@ -1203,7 +1558,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             let failures = await Task.detached {
                 var failures: [URL: String] = [:]
                 for url in urls {
-                    do { try FileManager.default.removeItem(at: url) }
+                    do { try RealmMediaStore.deleteStoredMedia(at: url) }
                     catch { failures[url] = error.localizedDescription }
                 }
                 return failures
@@ -1388,7 +1743,7 @@ private enum ThumbnailCache {
     static let images = NSCache<NSURL, UIImage>()
 }
 
-private enum MediaImage {
+enum MediaImage {
     static func load(_ url: URL, maximumDimension: CGFloat) -> UIImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         let options: [CFString: Any] = [
@@ -1423,6 +1778,7 @@ final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecogn
     private let fittedVideo = FittedVideoView()
     private let closeButton = UIButton()
     private let rotateButton = UIButton()
+    private let editButton = UIButton()
 
     override var player: AVPlayer? {
         get { super.player }
@@ -1470,6 +1826,7 @@ final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecogn
         super.viewDidLayoutSubviews()
         view.bringSubviewToFront(closeButton)
         view.bringSubviewToFront(rotateButton)
+        view.bringSubviewToFront(editButton)
         syncChrome()
         guard quarterTurns != 0 || zoom > 1.01 || pan != .zero else {
             videoGravity = .resizeAspect
@@ -1498,8 +1855,17 @@ final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecogn
         rotateButton.translatesAutoresizingMaskIntoConstraints = false
         rotateButton.addAction(UIAction { [weak self] _ in self?.rotateContent() }, for: .touchUpInside)
 
+        var editConfiguration = UIButton.Configuration.glass()
+        editConfiguration.image = UIImage(systemName: "scissors")
+        editConfiguration.cornerStyle = .capsule
+        editButton.configuration = editConfiguration
+        editButton.accessibilityLabel = "Редактировать видео"
+        editButton.translatesAutoresizingMaskIntoConstraints = false
+        editButton.addAction(UIAction { [weak self] _ in self?.editContent() }, for: .touchUpInside)
+
         view.addSubview(closeButton)
         view.addSubview(rotateButton)
+        view.addSubview(editButton)
         NSLayoutConstraint.activate([
             closeButton.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
             closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
@@ -1508,8 +1874,19 @@ final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecogn
             rotateButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             rotateButton.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 12),
             rotateButton.widthAnchor.constraint(equalToConstant: 44),
-            rotateButton.heightAnchor.constraint(equalToConstant: 44)
+            rotateButton.heightAnchor.constraint(equalToConstant: 44),
+            editButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            editButton.leadingAnchor.constraint(equalTo: rotateButton.trailingAnchor, constant: 12),
+            editButton.widthAnchor.constraint(equalToConstant: 44),
+            editButton.heightAnchor.constraint(equalToConstant: 44)
         ])
+    }
+
+    private func editContent() {
+        ButtonHaptics.shared.play()
+        guard let url = (player?.currentItem?.asset as? AVURLAsset)?.url else { return }
+        player?.pause()
+        showAppOverlay(VideoEditorViewController(url: url))
     }
 
     private func syncChrome() {
@@ -1518,9 +1895,11 @@ final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecogn
         UIView.animate(withDuration: 0.2) {
             self.closeButton.alpha = visible ? 1 : 0
             self.rotateButton.alpha = visible ? 1 : 0
+            self.editButton.alpha = visible ? 1 : 0
         }
         closeButton.isUserInteractionEnabled = visible
         rotateButton.isUserInteractionEnabled = visible
+        editButton.isUserInteractionEnabled = visible
     }
 
     func showPagedVideo() {
@@ -1548,7 +1927,7 @@ final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecogn
         var barFound = false
         var barVisible = false
         func walk(_ candidate: UIView, ancestorsShown: Bool) {
-            if candidate === closeButton || candidate === rotateButton || candidate === contentOverlayView { return }
+            if candidate === closeButton || candidate === rotateButton || candidate === editButton || candidate === contentOverlayView { return }
             if isVideoSurface(candidate) { return }
             let shown = ancestorsShown && !candidate.isHidden && candidate.alpha > 0.2
             if isSystemChrome(candidate) {
@@ -1706,6 +2085,7 @@ final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecogn
         setSystemVideoHidden(true)
         view.bringSubviewToFront(closeButton)
         view.bringSubviewToFront(rotateButton)
+        view.bringSubviewToFront(editButton)
     }
 
     private func hideFittedVideo() {
@@ -1795,12 +2175,13 @@ final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecogn
 }
 
 private final class PhotoViewController: UIViewController, UIScrollViewDelegate {
-    private let url: URL
+    private var currentURL: URL
     var isReadyToPage: Bool { scrollView.zoomScale <= 1.01 }
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
     private let closeButton = UIButton()
     private let rotateButton = UIButton()
+    private let editButton = UIButton()
     private var imageTask: Task<Void, Never>?
     private var imageViewportSize: CGSize = .zero
     private var sourceImage: UIImage?
@@ -1809,7 +2190,7 @@ private final class PhotoViewController: UIViewController, UIScrollViewDelegate 
     private var hideChromeWork: DispatchWorkItem?
 
     init(url: URL) {
-        self.url = url
+        currentURL = url
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -1843,8 +2224,8 @@ private final class PhotoViewController: UIViewController, UIScrollViewDelegate 
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor)
         ])
         scheduleHideChrome()
-        imageTask = Task { [weak self, url] in
-            let image = await Task.detached { MediaImage.load(url, maximumDimension: 4096) }.value
+        imageTask = Task { [weak self, currentURL] in
+            let image = await Task.detached { MediaImage.load(currentURL, maximumDimension: 4096) }.value
             guard !Task.isCancelled, let self else { return }
             if let image {
                 sourceImage = image
@@ -1864,6 +2245,7 @@ private final class PhotoViewController: UIViewController, UIScrollViewDelegate 
         super.viewDidLayoutSubviews()
         view.bringSubviewToFront(closeButton)
         view.bringSubviewToFront(rotateButton)
+        view.bringSubviewToFront(editButton)
         LayoutDiagnostics.view(view, label: "ImageViewer.root")
         LayoutDiagnostics.view(scrollView, label: "ImageViewer.scroll")
         LayoutDiagnostics.view(imageView, label: "ImageViewer.image")
@@ -1884,8 +2266,9 @@ private final class PhotoViewController: UIViewController, UIScrollViewDelegate 
         scrollView.isScrollEnabled = false
     }
 
-    func showPagedImage(_ image: UIImage) {
+    func showPagedImage(_ image: UIImage, url: URL) {
         imageTask?.cancel()
+        currentURL = url
         quarterTurns = 0
         sourceImage = image
         scrollView.setZoomScale(1, animated: false)
@@ -1948,8 +2331,21 @@ private final class PhotoViewController: UIViewController, UIScrollViewDelegate 
         rotateButton.translatesAutoresizingMaskIntoConstraints = false
         rotateButton.addAction(UIAction { [weak self] _ in self?.rotateContent() }, for: .touchUpInside)
 
+        var editConfiguration = UIButton.Configuration.glass()
+        editConfiguration.image = UIImage(systemName: "slider.horizontal.3")
+        editConfiguration.cornerStyle = .capsule
+        editButton.configuration = editConfiguration
+        editButton.accessibilityLabel = "Редактировать фото"
+        editButton.translatesAutoresizingMaskIntoConstraints = false
+        editButton.addAction(UIAction { [weak self] _ in
+            ButtonHaptics.shared.play()
+            guard let self else { return }
+            showAppOverlay(PhotoEditorViewController(url: currentURL))
+        }, for: .touchUpInside)
+
         view.addSubview(closeButton)
         view.addSubview(rotateButton)
+        view.addSubview(editButton)
         NSLayoutConstraint.activate([
             closeButton.centerYAnchor.constraint(equalTo: view.safeAreaLayoutGuide.centerYAnchor),
             closeButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
@@ -1958,7 +2354,11 @@ private final class PhotoViewController: UIViewController, UIScrollViewDelegate 
             rotateButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             rotateButton.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 12),
             rotateButton.widthAnchor.constraint(equalToConstant: 44),
-            rotateButton.heightAnchor.constraint(equalToConstant: 44)
+            rotateButton.heightAnchor.constraint(equalToConstant: 44),
+            editButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            editButton.leadingAnchor.constraint(equalTo: rotateButton.trailingAnchor, constant: 12),
+            editButton.widthAnchor.constraint(equalToConstant: 44),
+            editButton.heightAnchor.constraint(equalToConstant: 44)
         ])
     }
 
@@ -2016,9 +2416,11 @@ private final class PhotoViewController: UIViewController, UIScrollViewDelegate 
         UIView.animate(withDuration: 0.2) {
             self.closeButton.alpha = visible ? 1 : 0
             self.rotateButton.alpha = visible ? 1 : 0
+            self.editButton.alpha = visible ? 1 : 0
         }
         closeButton.isUserInteractionEnabled = visible
         rotateButton.isUserInteractionEnabled = visible
+        editButton.isUserInteractionEnabled = visible
         if visible { scheduleHideChrome() }
     }
 
