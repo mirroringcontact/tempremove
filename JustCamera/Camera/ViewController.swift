@@ -5,8 +5,14 @@ import Darwin
 import UIKit
 
 final class ViewController: UIViewController, UIGestureRecognizerDelegate {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        cameraInterfaceOrientations(libraryOrLockVisible: allowsLandscapeLeft)
+    }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+
+    private var allowsLandscapeLeft: Bool {
+        appLockController != nil || libraryController != nil
+    }
 
     @IBOutlet weak var darkView: UIView!
     @IBOutlet weak var videoView: UIView!
@@ -142,6 +148,20 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         setNeedsUpdateOfSupportedInterfaceOrientations()
     }
 
+    func refreshInterfaceOrientation() {
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        guard let scene = view.window?.windowScene else { return }
+        let current = scene.effectiveGeometry.interfaceOrientation
+        if allowsLandscapeLeft {
+            let mask = landscapeMaskAfterPortrait(device: UIDevice.current.orientation, interface: current)
+            guard mask == .landscapeLeft, current != .landscapeLeft else { return }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeLeft)) { _ in }
+            return
+        }
+        guard current != .landscapeRight else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()
@@ -178,6 +198,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             isAppLocked = false
             showCameraAfterUnlock()
             appLockController = nil
+            refreshInterfaceOrientation()
         }
         appLockController = password
         showOverlay(password)
@@ -227,6 +248,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         library.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         library.view.accessibilityViewIsModal = true
         view.addSubview(library.view)
+        refreshInterfaceOrientation()
         library.view.layoutIfNeeded()
         library.view.alpha = 0
         if !UIAccessibility.isReduceMotionEnabled {
@@ -312,6 +334,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             self.endLibraryPlayback()
             self.resumeCaptureSession()
             self.becomeFirstResponder()
+            self.refreshInterfaceOrientation()
         }
     }
 
@@ -325,6 +348,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         controller.view.accessibilityViewIsModal = true
         view.addSubview(controller.view)
         view.accessibilityElements = [controller.view as Any]
+        refreshInterfaceOrientation()
         let finish = {
             controller.didMove(toParent: self)
             controller.endAppearanceTransition()
@@ -358,6 +382,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             } else {
                 self.view.accessibilityElements = nil
             }
+            self.refreshInterfaceOrientation()
             completion?()
         }
         if animated {

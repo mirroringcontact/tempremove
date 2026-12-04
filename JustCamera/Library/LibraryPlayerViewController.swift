@@ -8,7 +8,7 @@ private final class FittedVideoView: UIView {
 }
 
 final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecognizerDelegate {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     var onClose: (() -> Void)?
     var isReadyToPage: Bool { zoom <= 1.01 }

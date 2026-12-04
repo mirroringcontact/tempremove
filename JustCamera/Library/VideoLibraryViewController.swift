@@ -5,7 +5,7 @@ import PhotosUI
 import UIKit
 
 final class VideoLibraryViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate, PHPickerViewControllerDelegate {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     var onClose: (() -> Void)?
     let collectionView: UICollectionView

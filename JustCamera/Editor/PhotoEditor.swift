@@ -1,7 +1,7 @@
 import UIKit
 
 final class PhotoEditorViewController: UIViewController {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     private enum Mode { case crop, rotate }
 

@@ -1,7 +1,7 @@
 import UIKit
 
 final class PhotoViewController: UIViewController, UIScrollViewDelegate {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     private var currentURL: URL
     var isReadyToPage: Bool { scrollView.zoomScale <= 1.01 }

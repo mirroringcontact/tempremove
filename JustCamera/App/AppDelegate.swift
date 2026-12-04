@@ -11,7 +11,7 @@ import UIKit
 class AppDelegate: UIResponder, UIApplicationDelegate {
     weak var cameraController: ViewController?
     /// Portrait exists only so Hidden-album Face ID can rotate the photo picker.
-    /// The rest of the time the mask stays landscape, including the first frame.
+    /// Landscape left is for the library and the password screen. The camera stays landscape right.
     private var allowsPortrait = false
 
     func setPortraitAllowed(_ allowed: Bool) {
@@ -19,14 +19,18 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes
         where scene.session.role == .windowApplication {
             if !allowed {
-                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+                let mask = landscapeMaskAfterPortrait(
+                    device: UIDevice.current.orientation,
+                    interface: scene.effectiveGeometry.interfaceOrientation
+                )
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
             }
             scene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
         }
     }
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        allowsPortrait ? .allButUpsideDown : .landscapeRight
+        allowsPortrait ? .allButUpsideDown : .landscape
     }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
@@ -42,7 +46,21 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         // If any sessions were discarded while the application was not running, this will be called shortly after application:didFinishLaunchingWithOptions.
         // Use this method to release any resources that were specific to the discarded scenes, as they will not return.
     }
+}
 
+/// Device landscapeLeft is interface landscapeRight, and the other way around.
+func landscapeMaskAfterPortrait(device: UIDeviceOrientation, interface: UIInterfaceOrientation) -> UIInterfaceOrientationMask {
+    switch device {
+    case .landscapeLeft:
+        return .landscapeRight
+    case .landscapeRight:
+        return .landscapeLeft
+    default:
+        return interface == .landscapeLeft ? .landscapeLeft : .landscapeRight
+    }
+}
 
+func cameraInterfaceOrientations(libraryOrLockVisible: Bool) -> UIInterfaceOrientationMask {
+    libraryOrLockVisible ? .landscape : .landscapeRight
 }
 
