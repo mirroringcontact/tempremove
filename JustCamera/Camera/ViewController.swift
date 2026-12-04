@@ -5,14 +5,8 @@ import Darwin
 import UIKit
 
 final class ViewController: UIViewController, UIGestureRecognizerDelegate {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        cameraInterfaceOrientations(libraryOrLockVisible: allowsLandscapeLeft)
-    }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
-
-    private var allowsLandscapeLeft: Bool {
-        appLockController != nil || libraryController != nil
-    }
 
     @IBOutlet weak var darkView: UIView!
     @IBOutlet weak var videoView: UIView!
@@ -144,7 +138,11 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         super.viewIsAppearing(animated)
         guard let scene = view.window?.windowScene,
               !scene.effectiveGeometry.interfaceOrientation.isLandscape else { return }
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+        let mask = landscapeMaskAfterPortrait(
+            device: UIDevice.current.orientation,
+            interface: scene.effectiveGeometry.interfaceOrientation
+        )
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
         setNeedsUpdateOfSupportedInterfaceOrientations()
     }
 
@@ -152,14 +150,9 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         setNeedsUpdateOfSupportedInterfaceOrientations()
         guard let scene = view.window?.windowScene else { return }
         let current = scene.effectiveGeometry.interfaceOrientation
-        if allowsLandscapeLeft {
-            let mask = landscapeMaskAfterPortrait(device: UIDevice.current.orientation, interface: current)
-            guard mask == .landscapeLeft, current != .landscapeLeft else { return }
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeLeft)) { _ in }
-            return
-        }
-        guard current != .landscapeRight else { return }
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+        guard !current.isLandscape else { return }
+        let mask = landscapeMaskAfterPortrait(device: UIDevice.current.orientation, interface: current)
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
     }
 
     override func viewDidAppear(_ animated: Bool) {

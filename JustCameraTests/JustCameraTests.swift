@@ -21,9 +21,7 @@ struct JustCameraTests {
         #expect(CaptureQuality.hd1920.preset(supports4K: true) == .hd1920x1080)
     }
 
-    @Test func libraryAndLockAllowBothLandscapes() {
-        #expect(cameraInterfaceOrientations(libraryOrLockVisible: true) == .landscape)
-        #expect(cameraInterfaceOrientations(libraryOrLockVisible: false) == .landscapeRight)
+    @Test func landscapeMaskFollowsDeviceAfterPortrait() {
         #expect(landscapeMaskAfterPortrait(device: .landscapeRight, interface: .portrait) == .landscapeLeft)
         #expect(landscapeMaskAfterPortrait(device: .landscapeLeft, interface: .portrait) == .landscapeRight)
         #expect(landscapeMaskAfterPortrait(device: .faceUp, interface: .landscapeLeft) == .landscapeLeft)

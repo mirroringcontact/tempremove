@@ -340,7 +340,7 @@ extension ViewController {
 
                 if let connection = self.videoDataOutput?.connection(with: .video),
                    connection.isVideoMirroringSupported {
-                    connection.videoOrientation = .landscapeRight
+                    connection.videoOrientation = self.lastLandscapeOrientation
                     connection.isVideoMirrored = (newPosition == .front)
                 }
             } catch {

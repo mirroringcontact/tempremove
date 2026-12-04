@@ -11,7 +11,7 @@ import UIKit
 class AppDelegate: UIResponder, UIApplicationDelegate {
     weak var cameraController: ViewController?
     /// Portrait exists only so Hidden-album Face ID can rotate the photo picker.
-    /// Landscape left is for the library and the password screen. The camera stays landscape right.
+    /// The rest of the time both landscape orientations are allowed.
     private var allowsPortrait = false
 
     func setPortraitAllowed(_ allowed: Bool) {
@@ -60,7 +60,4 @@ func landscapeMaskAfterPortrait(device: UIDeviceOrientation, interface: UIInterf
     }
 }
 
-func cameraInterfaceOrientations(libraryOrLockVisible: Bool) -> UIInterfaceOrientationMask {
-    libraryOrLockVisible ? .landscape : .landscapeRight
-}
 

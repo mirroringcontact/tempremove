@@ -11,7 +11,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
         VideoLibrary.prepareStorage()
         guard let windowScene = scene as? UIWindowScene, let window else { return }
-        windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+        windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { _ in }
         let screen = windowScene.screen
         window.frame = windowScene.coordinateSpace.convert(screen.bounds, from: screen.coordinateSpace)
         if let rootView = window.rootViewController?.view {
