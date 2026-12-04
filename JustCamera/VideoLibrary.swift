@@ -546,9 +546,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
             button.setContentHuggingPriority(.required, for: .horizontal)
         }
-        configure(closeButton, symbol: "xmark", action: #selector(closeLibrary))
+        configure(closeButton, symbol: "chevron.backward", action: #selector(closeLibrary))
         closeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        closeButton.accessibilityLabel = "Закрыть библиотеку"
+        closeButton.accessibilityLabel = "Назад"
         configure(importButton, symbol: "photo.badge.plus", action: #selector(importMedia))
         importButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         importButton.accessibilityLabel = "Импорт"
@@ -612,13 +612,13 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         footer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(footer)
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
-            header.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            header.trailingAnchor.constraint(lessThanOrEqualTo: selectButton.leadingAnchor, constant: -12),
-            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            closeButton.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+            closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
+            closeButton.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
             selectButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
-            selectButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
+            selectButton.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+            header.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 12),
+            header.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+            header.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
             importButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
             importButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
             footer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
