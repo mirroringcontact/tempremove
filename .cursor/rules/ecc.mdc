@@ -1,0 +1,20 @@
+---
+description: Which ECC skills and agents apply to this UIKit app
+alwaysApply: true
+---
+
+# ECC in JustCamera
+
+The ECC plugin is already installed. Use the slice below. `AGENTS.md` and the Graphify hooks win when an ECC skill, agent, or command disagrees.
+
+This is an Xcode UIKit app, `SWIFT_VERSION` 5.0. Do not migrate it to Swift 6, SwiftUI, Swift Testing, SwiftLint, or SwiftFormat.
+
+When a Swift change is non-trivial, review the diff against `AGENTS.md`. Do not run `swift build`, `swift test`, or `swiftlint`. There is no Swift package. Build from Xcode.
+
+Send a build failure to the `swift-build-resolver` agent. It may use `xcodebuild`. It may not add a package manager or a formatter.
+
+Read an ECC skill only when the task matches that skill. Do not open `swiftui-patterns`, `liquid-glass-design`, `foundation-models-on-device`, or `swift-concurrency-6-2` unless the user asks for that migration.
+
+Leave `.cursor/hooks.json` to Graphify. Do not install ECC's Cursor hook pack over it. Those hooks replace `beforeShellExecution`, `beforeReadFile`, and `beforeMCPExecution`, and the pack's `stop` hook runs a JS/TS typecheck.
+
+Do not move the app lock or account choice into Keychain or CryptoKit. Do not split `VideoLibrary.swift`, `ViewController.swift`, or `VideoEditor.swift` to satisfy an ECC "small files" rule.
