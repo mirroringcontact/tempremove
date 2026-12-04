@@ -10,8 +10,24 @@ import UIKit
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
     weak var cameraController: ViewController?
+    /// Portrait exists only so Hidden-album Face ID can rotate the photo picker.
+    /// The rest of the time the mask stays landscape, including the first frame.
+    private var allowsPortrait = false
 
+    func setPortraitAllowed(_ allowed: Bool) {
+        allowsPortrait = allowed
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes
+        where scene.session.role == .windowApplication {
+            if !allowed {
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+            }
+            scene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+        }
+    }
 
+    func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        allowsPortrait ? .allButUpsideDown : .landscapeRight
+    }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         // Override point for customization after application launch.

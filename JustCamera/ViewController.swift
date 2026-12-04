@@ -131,6 +131,14 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         videoOutputQueue.async { self.recordingPixelAspect = aspect }
     }
 
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        guard let scene = view.window?.windowScene,
+              !scene.effectiveGeometry.interfaceOrientation.isLandscape else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         becomeFirstResponder()

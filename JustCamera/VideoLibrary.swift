@@ -94,31 +94,6 @@ enum VideoLibrary {
         try directory("RecordingStaging").appendingPathComponent(UUID().uuidString + ".mp4")
     }
 
-    /// Drops the abandoned Realm experiment and keeps any already-decrypted
-    /// cache files as regular library items.
-    private static func removeAbandonedRealmStore() {
-        let fm = FileManager.default
-        if let support = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
-                                     appropriateFor: nil, create: false) {
-            try? fm.removeItem(at: support.appendingPathComponent("Database", isDirectory: true))
-            try? fm.removeItem(at: support.appendingPathComponent("last-library-error.txt"))
-        }
-        guard let caches = try? fm.url(for: .cachesDirectory, in: .userDomainMask,
-                                       appropriateFor: nil, create: false) else { return }
-        let cache = caches.appendingPathComponent("MediaCache", isDirectory: true)
-        if let library = try? libraryDirectory(),
-           let files = try? fm.contentsOfDirectory(at: cache, includingPropertiesForKeys: [.isRegularFileKey]) {
-            for file in files {
-                guard let type = UTType(filenameExtension: file.pathExtension),
-                      type.conforms(to: .movie) || type.conforms(to: .image) else { continue }
-                let destination = library.appendingPathComponent(file.lastPathComponent)
-                if fm.fileExists(atPath: destination.path) { continue }
-                try? fm.moveItem(at: file, to: destination)
-            }
-        }
-        try? fm.removeItem(at: cache)
-    }
-
     private static func isLibraryFile(_ url: URL) -> Bool {
         guard let library = try? libraryDirectory() else { return false }
         return url.standardizedFileURL.deletingLastPathComponent() == library.standardizedFileURL
@@ -147,7 +122,6 @@ enum VideoLibrary {
 
     static func prepareStorage() {
         _ = try? libraryDirectory()
-        removeAbandonedRealmStore()
     }
 
     static func save(_ source: URL) throws {
@@ -161,7 +135,6 @@ enum VideoLibrary {
     }
 
     static func videos() throws -> [SavedMedia] {
-        removeAbandonedRealmStore()
         return try FileManager.default.contentsOfDirectory(
             at: libraryDirectory(),
             includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey]
@@ -178,62 +151,21 @@ enum VideoLibrary {
     }
 
     static func importItem(from asset: PHAsset,
+                           replacing existing: URL? = nil,
                            reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
-        if asset.mediaType == .video {
-            try await importVideoAsset(asset, reportProgress: reportProgress)
-        } else {
-            try await importResource(asset, reportProgress: reportProgress)
-        }
+        try await importResource(asset, replacing: existing, reportProgress: reportProgress)
     }
 
-    /// Reads the original file through PhotoKit, not NSItemProvider. The picker helper
-    /// dies on large videos (`Couldn't communicate with a helper application`).
-    private static func importVideoAsset(_ asset: PHAsset,
-                                         reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
-        let progress = Progress(totalUnitCount: 1000)
-        reportProgress(progress)
-        let options = PHVideoRequestOptions()
-        options.version = .original
-        options.deliveryMode = .highQualityFormat
-        options.isNetworkAccessAllowed = true
-        options.progressHandler = { value, _, _, _ in
-            progress.completedUnitCount = Int64(min(1, max(0, value)) * 900)
-        }
-        do {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-                PHImageManager.default().requestAVAsset(forVideo: asset, options: options) { avAsset, _, info in
-                    if let error = info?[PHImageErrorKey] as? Error {
-                        continuation.resume(throwing: error)
-                        return
-                    }
-                    if info?[PHImageCancelledKey] as? Bool == true {
-                        continuation.resume(throwing: CocoaError(.userCancelled))
-                        return
-                    }
-                    guard let url = (avAsset as? AVURLAsset)?.url else {
-                        continuation.resume(throwing: CocoaError(.fileReadUnknown))
-                        return
-                    }
-                    do {
-                        try copyIntoLibrary(url)
-                        progress.completedUnitCount = 1000
-                        continuation.resume()
-                    } catch {
-                        continuation.resume(throwing: error)
-                    }
-                }
-            }
-        } catch {
-            try await importResource(asset, reportProgress: reportProgress)
-        }
-    }
-
+    /// Copies the stored Photos file. `.video` / `.photo` are that file.
+    /// `.fullSizeVideo` and `.fullSizePhoto` are rendered renditions Photos makes by transcoding,
+    /// and `requestAVAsset` often returns the same kind of playback proxy.
     private static func importResource(_ asset: PHAsset,
+                                       replacing existing: URL? = nil,
                                        reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
         let resources = PHAssetResource.assetResources(for: asset)
         let preferredTypes: [PHAssetResourceType] = asset.mediaType == .video
-            ? [.fullSizeVideo, .video, .pairedVideo]
-            : [.fullSizePhoto, .photo]
+            ? [.video, .fullSizeVideo, .fullSizePairedVideo, .pairedVideo]
+            : [.photo, .fullSizePhoto]
         guard let resource = preferredTypes.compactMap({ type in resources.first(where: { $0.type == type }) }).first
             else { throw CocoaError(.fileReadUnknown) }
         let type = UTType(resource.uniformTypeIdentifier)
@@ -252,7 +184,11 @@ enum VideoLibrary {
                 do {
                     defer { try? FileManager.default.removeItem(at: staging) }
                     if let error { throw error }
-                    try moveIntoLibrary(staging)
+                    if let existing {
+                        try installOverLibraryItem(staging, replacing: existing)
+                    } else {
+                        try moveIntoLibrary(staging)
+                    }
                     progress.completedUnitCount = 1000
                     continuation.resume()
                 } catch { continuation.resume(throwing: error) }
@@ -260,23 +196,16 @@ enum VideoLibrary {
         }
     }
 
-    /// Hidden-album items often only expose private Photos types. Try those last,
-    /// after the original QuickTime/HEIC identifiers.
+    /// Copies a file the provider already has. Asking for a type that merely conforms
+    /// makes Photos transcode: `public.mpeg-4` next to QuickTime, or JPEG next to HEIC.
     static func importProvider(_ provider: NSItemProvider,
+                               replacing existing: URL? = nil,
                                reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
         let identifiers = Self.providerTypeIdentifiers(for: provider)
         var lastError: Error?
         for type in identifiers {
             do {
-                try await loadProvider(provider, type: type, reportProgress: reportProgress)
-                return
-            } catch {
-                lastError = error
-            }
-        }
-        if provider.canLoadObject(ofClass: UIImage.self) {
-            do {
-                try await loadProviderImage(provider)
+                try await loadProvider(provider, type: type, replacing: existing, reportProgress: reportProgress)
                 return
             } catch {
                 lastError = error
@@ -286,42 +215,34 @@ enum VideoLibrary {
     }
 
     private static func providerTypeIdentifiers(for provider: NSItemProvider) -> [String] {
-        let skip: Set<String> = [
-            UTType.item.identifier, UTType.data.identifier, UTType.content.identifier
-        ]
-        let preferred = [
-            UTType.quickTimeMovie.identifier,
-            UTType.mpeg4Movie.identifier,
-            UTType.heic.identifier,
-            UTType.heif.identifier,
-            UTType.jpeg.identifier,
-            UTType.png.identifier,
-            UTType.tiff.identifier,
-            UTType.gif.identifier,
+        let degraded: Set<String> = [
+            UTType.item.identifier,
+            UTType.data.identifier,
+            UTType.content.identifier,
             UTType.movie.identifier,
-            UTType.image.identifier
+            UTType.image.identifier,
+            UTType.audiovisualContent.identifier,
+            "com.apple.private.photos.mail-movie-export"
         ]
-        var ordered: [String] = []
-        func add(_ identifier: String) {
-            guard !identifier.isEmpty, !skip.contains(identifier), !ordered.contains(identifier) else { return }
-            ordered.append(identifier)
+        let registered = provider.registeredTypeIdentifiers.filter { !degraded.contains($0) }
+        func contains(_ type: UTType) -> Bool { registered.contains(type.identifier) }
+        if let image = [UTType.heic, .heif, .rawImage, .tiff, .png, .jpeg, .gif].first(where: contains) {
+            return [image.identifier]
         }
-        for identifier in preferred where provider.hasItemConformingToTypeIdentifier(identifier)
-            || provider.registeredTypeIdentifiers.contains(identifier) {
-            add(identifier)
-        }
-        for identifier in provider.registeredTypeIdentifiers { add(identifier) }
-        return ordered
+        if contains(.quickTimeMovie) { return [UTType.quickTimeMovie.identifier] }
+        if contains(.mpeg4Movie) { return [UTType.mpeg4Movie.identifier] }
+        return registered
     }
 
     private static func loadProvider(_ provider: NSItemProvider, type: String,
+                                     replacing existing: URL? = nil,
                                      reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let progress = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
                 do {
                     if let error { throw error }
                     guard let url else { throw CocoaError(.fileReadUnknown) }
-                    try copyProviderFile(url, accessingSecurityScope: true)
+                    try copyProviderFile(url, accessingSecurityScope: true, replacing: existing)
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)
@@ -331,29 +252,35 @@ enum VideoLibrary {
         }
     }
 
-    private static func copyProviderFile(_ url: URL, accessingSecurityScope: Bool) throws {
+    private static func copyProviderFile(_ url: URL, accessingSecurityScope: Bool, replacing existing: URL? = nil) throws {
         let scoped = accessingSecurityScope && url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        try copyIntoLibrary(url)
+        if let existing {
+            let ext = url.pathExtension.isEmpty ? "dat" : url.pathExtension
+            let staging = try directory("RecordingStaging").appendingPathComponent(UUID().uuidString + "." + ext)
+            try FileManager.default.copyItem(at: url, to: staging)
+            try installOverLibraryItem(staging, replacing: existing)
+        } else {
+            try copyIntoLibrary(url)
+        }
     }
 
-    private static func loadProviderImage(_ provider: NSItemProvider) async throws {
-        let image: UIImage = try await withCheckedThrowingContinuation { continuation in
-            _ = provider.loadObject(ofClass: UIImage.self) { object, error in
-                if let error {
-                    continuation.resume(throwing: error)
-                } else if let image = object as? UIImage {
-                    continuation.resume(returning: image)
-                } else {
-                    continuation.resume(throwing: CocoaError(.fileReadUnknown))
-                }
-            }
-        }
-        guard let data = image.jpegData(compressionQuality: 0.92) else { throw CocoaError(.fileWriteUnknown) }
-        let staging = try directory("RecordingStaging")
-            .appendingPathComponent(UUID().uuidString + ".jpg")
-        try data.write(to: staging, options: .atomic)
-        try moveIntoLibrary(staging)
+    /// Puts the new file in the library and removes the previous one, keeping its date
+    /// so the cell stays in the same place.
+    private static func installOverLibraryItem(_ staging: URL, replacing existing: URL) throws {
+        let kept = try? existing.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+        let ext = staging.pathExtension.isEmpty ? "dat" : staging.pathExtension
+        let destination = existing.deletingLastPathComponent()
+            .appendingPathComponent(UUID().uuidString + "." + ext)
+        try FileManager.default.moveItem(at: staging, to: destination)
+        try? FileManager.default.removeItem(at: existing)
+        let added = kept?.contentModificationDate ?? Date()
+        try FileManager.default.setAttributes(
+            [.creationDate: kept?.creationDate ?? added, .modificationDate: added],
+            ofItemAtPath: destination.path)
+        protect(destination)
+        ThumbnailCache.images.removeObject(forKey: existing as NSURL)
+        ImportedQuality.invalidate(existing)
     }
 
     static func saveEditedVideo(source: URL, start: Double, end: Double, crop: CGRect?, muted: Bool,
@@ -576,6 +503,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     private var actionTask: Task<Void, Never>?
     private var importTask: Task<Void, Never>?
     private var isImporting = false
+    private var replacingURL: URL?
     private var importProgressObservation: NSKeyValueObservation?
     private var importFileIndex = 0
     private let importLabel = UILabel()
@@ -773,12 +701,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
                 applyItems(items)
             } catch {
                 guard !Task.isCancelled else { return }
-                NSLog("Library open failed: %@", String(describing: error))
-                if let support = try? FileManager.default.url(for: .applicationSupportDirectory,
-                                                               in: .userDomainMask, appropriateFor: nil, create: true) {
-                    try? String(describing: error).write(to: support.appendingPathComponent("last-library-error.txt"),
-                                                         atomically: true, encoding: .utf8)
-                }
                 self?.message.text = "Не удалось открыть библиотеку.\n" + error.localizedDescription
             }
         }
@@ -840,7 +762,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         let width = collectionView.bounds.inset(by: collectionView.adjustedContentInset).width
         let cellWidth = floor((width - 8) / 5)
         let previewDimension = max(1, ceil(cellWidth * traitCollection.displayScale))
-        cell.configure(videos[indexPath.item], previewDimension: previewDimension)
+        let item = videos[indexPath.item]
+        cell.configure(item, previewDimension: previewDimension)
+        cell.onReload = { [weak self] url in self?.replaceMedia(at: url) }
         cell.setSelectionMode(isSelectingVideos)
         return cell
     }
@@ -1464,19 +1388,89 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     @objc private func importMedia() {
         guard !isImporting, !isPerformingAction else { return }
+        replacingURL = nil
         ButtonHaptics.shared.play()
-        var configuration = PHPickerConfiguration()
-        configuration.filter = .any(of: [.images, .videos])
-        configuration.selectionLimit = 0
-        configuration.preferredAssetRepresentationMode = .current
-        let host = ImportPhotoPickerHost(configuration: configuration, delegate: self)
-        present(host, animated: true)
+        presentPhotoPicker(selectionLimit: 0)
+    }
+
+    private func replaceMedia(at url: URL) {
+        guard !isImporting, !isPerformingAction, !isSelectingVideos else { return }
+        replacingURL = url
+        ButtonHaptics.shared.play()
+        presentPhotoPicker(selectionLimit: 1)
+    }
+
+    private func presentPhotoPicker(selectionLimit: Int) {
+        Task { [weak self] in
+            let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
+            guard let self else { return }
+            let hasLibrary = status == .authorized || status == .limited
+            // Without a photo library the picker never returns asset identifiers, so Photos
+            // can only hand over a representation it is willing to export.
+            var configuration = hasLibrary
+                ? PHPickerConfiguration(photoLibrary: .shared())
+                : PHPickerConfiguration()
+            configuration.filter = .any(of: [.images, .videos])
+            configuration.selectionLimit = selectionLimit
+            configuration.preferredAssetRepresentationMode = .current
+            let host = ImportPhotoPickerHost(configuration: configuration, delegate: self)
+            (UIApplication.shared.delegate as? AppDelegate)?.setPortraitAllowed(true)
+            self.present(host, animated: true)
+        }
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        let replacing = replacingURL
+        replacingURL = nil
+        (UIApplication.shared.delegate as? AppDelegate)?.setPortraitAllowed(false)
         dismiss(animated: true)
-        guard !results.isEmpty else { return }
-        importPickerResults(results)
+        guard let result = results.first else { return }
+        if let replacing {
+            replacePickerResult(result, existing: replacing)
+        } else {
+            importPickerResults(results)
+        }
+    }
+
+    private func replacePickerResult(_ result: PHPickerResult, existing: URL) {
+        guard !isImporting else { return }
+        isImporting = true
+        beginImportProgress(total: 1)
+        updateSelectionControls()
+        let assets = assetsByIdentifier([result.assetIdentifier].compactMap { $0 })
+        importTask = Task { [weak self] in
+            let report: @Sendable (Progress) -> Void = { [weak self] progress in
+                DispatchQueue.main.async {
+                    guard let self, self.isImporting else { return }
+                    self.importProgressObservation = progress.observe(\.fractionCompleted, options: [.new]) { [weak self] progress, _ in
+                        DispatchQueue.main.async {
+                            self?.showImportProgress(file: 1, total: 1, progress: progress)
+                        }
+                    }
+                }
+            }
+            var failure: String?
+            do {
+                if let identifier = result.assetIdentifier, let asset = assets[identifier] {
+                    try await VideoLibrary.importItem(from: asset, replacing: existing, reportProgress: report)
+                } else {
+                    try await VideoLibrary.importProvider(result.itemProvider, replacing: existing, reportProgress: report)
+                }
+                NotificationCenter.default.post(name: VideoLibrary.didChange, object: nil)
+            } catch {
+                failure = error.localizedDescription
+            }
+            guard let self else { return }
+            isImporting = false
+            importProgressObservation = nil
+            importSpinner.stopAnimating()
+            importStatus.isHidden = true
+            updateSelectionControls()
+            if let failure {
+                showResult("Не удалось заменить файл.\n" + failure)
+            }
+            importTask = nil
+        }
     }
 
     private func assetsByIdentifier(_ identifiers: [String]) -> [String: PHAsset] {
@@ -1527,11 +1521,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
                 }
                 do {
                     if let identifier = result.assetIdentifier, let asset = assets[identifier] {
-                        do {
-                            try await VideoLibrary.importItem(from: asset, reportProgress: report)
-                        } catch {
-                            try await VideoLibrary.importProvider(result.itemProvider, reportProgress: report)
-                        }
+                        try await VideoLibrary.importItem(from: asset, reportProgress: report)
                     } else {
                         try await VideoLibrary.importProvider(result.itemProvider, reportProgress: report)
                     }
@@ -1657,11 +1647,119 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
 }
 
+/// Resolution label plus whether the file looks like a transcoded import.
+/// A transcode of an iPhone video is H.264 and still carries camera metadata,
+/// or it is a JPEG re-saved without the camera's TIFF make/model.
+/// Recordings made in this app are H.264 at about 12 Mbps with 44.1 kHz audio and no camera tags.
+private enum ImportedQuality {
+    struct Badge {
+        let label: String
+        let degraded: Bool
+    }
+
+    private final class Cached: NSObject {
+        let badge: Badge
+        init(_ badge: Badge) { self.badge = badge }
+    }
+
+    private static let cache = NSCache<NSURL, Cached>()
+
+    static func invalidate(_ url: URL) {
+        cache.removeObject(forKey: url as NSURL)
+    }
+
+    static func badge(for media: SavedMedia) async -> Badge? {
+        let key = media.url as NSURL
+        if let cached = cache.object(forKey: key) { return cached.badge }
+        guard let badge = await (media.isVideo ? videoBadge(media.url) : photoBadge(media.url)) else { return nil }
+        cache.setObject(Cached(badge), forKey: key)
+        return badge
+    }
+
+    /// Long side picks the bucket: 3840 → 4K, 2560 and 2048 → 2K, 1920 → FHD, 1280 → HD.
+    static func label(width: CGFloat, height: CGFloat) -> String {
+        let longSide = max(width, height)
+        if longSide >= 3200 { return "4K" }
+        if longSide >= 2000 { return "2K" }
+        if longSide >= 1600 { return "FHD" }
+        if longSide >= 1100 { return "HD" }
+        if longSide >= 700 { return "480" }
+        return "360"
+    }
+
+    private static func photoBadge(_ url: URL) async -> Badge? {
+        await Task.detached(priority: .utility) { () -> Badge? in
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = props[kCGImagePropertyPixelWidth] as? NSNumber,
+                  let height = props[kCGImagePropertyPixelHeight] as? NSNumber,
+                  width.doubleValue > 1, height.doubleValue > 1 else { return nil }
+            let ext = url.pathExtension.lowercased()
+            var degraded = false
+            if ext == "jpg" || ext == "jpeg" {
+                let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+                let make = (tiff?[kCGImagePropertyTIFFMake] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                let model = (tiff?[kCGImagePropertyTIFFModel] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                degraded = make.isEmpty && model.isEmpty
+            }
+            return Badge(label: label(width: CGFloat(width.doubleValue), height: CGFloat(height.doubleValue)),
+                          degraded: degraded)
+        }.value
+    }
+
+    private static func videoBadge(_ url: URL) async -> Badge? {
+        let asset = AVURLAsset(url: url)
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first else { return nil }
+        let size = (try? await track.load(.naturalSize)) ?? .zero
+        guard size.width > 1, size.height > 1 else { return nil }
+        return Badge(label: label(width: size.width, height: size.height), degraded: await videoIsDegraded(asset, track: track))
+    }
+
+    private static func videoIsDegraded(_ asset: AVURLAsset, track: AVAssetTrack) async -> Bool {
+        guard let format = try? await track.load(.formatDescriptions).first else { return false }
+        let codec = CMFormatDescriptionGetMediaSubType(format)
+        if originalVideoCodecs.contains(codec) { return false }
+        guard codec == fourCC("avc1") else { return false }
+
+        let metadata = (try? await asset.load(.metadata)) ?? []
+        if metadata.contains(where: isCameraMetadata) { return true }
+        if let rate = try? await track.load(.estimatedDataRate), rate > 0, rate < 6_000_000 { return true }
+        guard let audio = try? await asset.loadTracks(withMediaType: .audio).first,
+              let audioFormat = try? await audio.load(.formatDescriptions).first,
+              let basic = CMAudioFormatDescriptionGetStreamBasicDescription(audioFormat)?.pointee else { return false }
+        return abs(basic.mSampleRate - 44_100) > 1
+    }
+
+    private static let originalVideoCodecs: Set<FourCharCode> = [
+        "hvc1", "hev1", "apcn", "apch", "apcs", "ap4h"
+    ].reduce(into: []) { $0.insert(fourCC($1)) }
+
+    private static func isCameraMetadata(_ item: AVMetadataItem) -> Bool {
+        let raw = (item.identifier?.rawValue ?? "") + " " + (item.commonKey?.rawValue ?? "")
+        let blob = raw.lowercased()
+        return blob.contains("make") || blob.contains("model") || blob.contains("software")
+            || blob.contains("creationdate") || blob.contains("location")
+    }
+
+    private static func fourCC(_ text: String) -> FourCharCode {
+        text.utf8.reduce(0) { ($0 << 8) + FourCharCode($1) }
+    }
+}
+
 private final class VideoCell: UICollectionViewCell {
     private let thumbnail = UIImageView()
     private let caption = UILabel()
+    private let qualityBadge = UILabel()
+    private let reloadButton = UIButton(type: .system)
     private let checkmark = UIImageView()
+    var onReload: ((URL) -> Void)?
     private var showsSelection = false
+    private var qualityTask: Task<Void, Never>?
+    private var qualityURL: URL?
+    private var resolutionLabel: String?
+    private var marksDegraded = false
 
     override var isSelected: Bool {
         didSet { updateCheckmark() }
@@ -1669,6 +1767,7 @@ private final class VideoCell: UICollectionViewCell {
 
     func setSelectionMode(_ enabled: Bool) {
         showsSelection = enabled
+        reloadButton.isHidden = enabled
         updateCheckmark()
     }
 
@@ -1695,6 +1794,29 @@ private final class VideoCell: UICollectionViewCell {
         caption.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(thumbnail)
         contentView.addSubview(caption)
+        qualityBadge.font = .systemFont(ofSize: 11, weight: .semibold)
+        qualityBadge.textColor = .white
+        qualityBadge.textAlignment = .center
+        qualityBadge.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        qualityBadge.layer.cornerRadius = 4
+        qualityBadge.layer.masksToBounds = true
+        qualityBadge.isHidden = true
+        qualityBadge.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(qualityBadge)
+        let reloadSymbol = UIImage(systemName: "arrow.clockwise",
+                                   withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+        reloadButton.setImage(reloadSymbol, for: .normal)
+        reloadButton.tintColor = .white
+        reloadButton.backgroundColor = UIColor.black.withAlphaComponent(0.55)
+        reloadButton.layer.cornerRadius = 14
+        reloadButton.accessibilityLabel = "Заменить файл"
+        reloadButton.translatesAutoresizingMaskIntoConstraints = false
+        reloadButton.addAction(UIAction { [weak self] _ in
+            guard let url = self?.mediaURL else { return }
+            ButtonHaptics.shared.play()
+            self?.onReload?(url)
+        }, for: .touchUpInside)
+        contentView.addSubview(reloadButton)
         checkmark.translatesAutoresizingMaskIntoConstraints = false
         checkmark.contentMode = .scaleAspectFit
         checkmark.tintColor = .systemBlue
@@ -1704,6 +1826,14 @@ private final class VideoCell: UICollectionViewCell {
             checkmark.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
             checkmark.widthAnchor.constraint(equalToConstant: 26),
             checkmark.heightAnchor.constraint(equalToConstant: 26),
+            qualityBadge.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            qualityBadge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
+            qualityBadge.heightAnchor.constraint(equalToConstant: 18),
+            qualityBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            reloadButton.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
+            reloadButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -6),
+            reloadButton.widthAnchor.constraint(equalToConstant: 28),
+            reloadButton.heightAnchor.constraint(equalToConstant: 28),
             thumbnail.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             thumbnail.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             thumbnail.topAnchor.constraint(equalTo: contentView.topAnchor),
@@ -1721,10 +1851,16 @@ private final class VideoCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         task?.cancel()
+        qualityTask?.cancel()
         generator?.cancelAllCGImageGeneration()
         thumbnail.image = nil
         caption.text = nil
+        qualityBadge.isHidden = true
         mediaURL = nil
+        qualityURL = nil
+        resolutionLabel = nil
+        marksDegraded = false
+        onReload = nil
         setSelectionMode(false)
     }
 
@@ -1735,9 +1871,11 @@ private final class VideoCell: UICollectionViewCell {
             generator?.cancelAllCGImageGeneration()
             mediaURL = video.url
             caption.text = nil
+            qualityBadge.isHidden = true
             accessibilityLabel = (video.isVideo ? "Видео, " : "Фото, ") + date
             thumbnail.image = ThumbnailCache.images.object(forKey: video.url as NSURL)
         }
+        loadQualityBadge(for: video, date: date)
         if thumbnail.image != nil {
             if video.isVideo, caption.text == nil {
                 loadDuration(of: video)
@@ -1773,7 +1911,7 @@ private final class VideoCell: UICollectionViewCell {
             if let seconds = try? await duration.seconds, seconds.isFinite, self?.mediaURL == url {
                 let text = Self.durationText(seconds)
                 self?.caption.text = text
-                self?.accessibilityLabel = "Видео, " + date + ", " + text
+                self?.refreshAccessibility(date: date, duration: text)
             }
             if let image = try? await frame.image {
                 let poster = UIImage(cgImage: image)
@@ -1793,8 +1931,39 @@ private final class VideoCell: UICollectionViewCell {
             guard self?.mediaURL == url else { return }
             let text = Self.durationText(seconds)
             self?.caption.text = text
-            self?.accessibilityLabel = "Видео, " + date + ", " + text
+            self?.refreshAccessibility(date: date, duration: text)
         }
+    }
+
+    private func loadQualityBadge(for media: SavedMedia, date: String) {
+        guard qualityURL != media.url else { return }
+        qualityURL = media.url
+        resolutionLabel = nil
+        marksDegraded = false
+        qualityBadge.isHidden = true
+        let url = media.url
+        qualityTask?.cancel()
+        qualityTask = Task { [weak self] in
+            let badge = await ImportedQuality.badge(for: media)
+            guard !Task.isCancelled, self?.mediaURL == url else { return }
+            self?.resolutionLabel = badge?.label
+            self?.marksDegraded = badge?.degraded == true
+            self?.qualityBadge.text = badge.map { " \($0.label) " }
+            self?.qualityBadge.backgroundColor = badge?.degraded == true
+                ? UIColor.systemOrange.withAlphaComponent(0.92)
+                : UIColor.black.withAlphaComponent(0.55)
+            self?.qualityBadge.isHidden = badge == nil
+            self?.refreshAccessibility(date: date)
+        }
+    }
+
+    private func refreshAccessibility(date: String, duration: String? = nil) {
+        let isVideo = mediaURL.flatMap { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .movie) } == true
+        var text = (isVideo ? "Видео, " : "Фото, ") + date
+        if let resolutionLabel { text += ", " + resolutionLabel }
+        if let duration = duration ?? caption.text, !duration.isEmpty { text += ", " + duration }
+        if marksDegraded { text += ", сжатое качество" }
+        accessibilityLabel = text
     }
 
     private static func durationText(_ seconds: Double) -> String {

@@ -13,8 +13,10 @@ final class LibraryPasswordController: UIViewController {
     private var keypadReady = false
     private var didPresentKeypad = false
     private var keypadDistance: CGFloat = 280
+    private var orientationTransitions = 0
     private let dotRow = UIStackView()
     private let dots = (0..<4).map { _ in UIView() }
+    private let prompt = UIStackView()
     private let keypad = UIStackView()
 
     override func viewDidLoad() {
@@ -54,15 +56,18 @@ final class LibraryPasswordController: UIViewController {
             dotRow.addArrangedSubview(dot)
         }
 
-        let prompt = UIStackView(arrangedSubviews: [title, dotRow])
+        prompt.addArrangedSubview(title)
+        prompt.addArrangedSubview(dotRow)
         prompt.axis = .vertical
         prompt.alignment = .center
         prompt.spacing = 22
         prompt.translatesAutoresizingMaskIntoConstraints = false
+        prompt.alpha = 0
         view.addSubview(prompt)
 
         buildKeypad()
         keypad.translatesAutoresizingMaskIntoConstraints = false
+        keypad.alpha = 0
         view.addSubview(keypad)
 
         NSLayoutConstraint.activate([
@@ -80,15 +85,43 @@ final class LibraryPasswordController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard !keypadReady, keypad.bounds.height > 1 else { return }
-        keypadReady = true
-        keypadDistance = keypad.bounds.height + view.safeAreaInsets.bottom + 28
-        keypad.transform = CGAffineTransform(translationX: 0, y: keypadDistance)
-        if view.window != nil { presentKeypad() }
+        guard orientationTransitions == 0 else { return }
+        revealKeypadIfLandscape()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        orientationTransitions += 1
+        if size.width < size.height || !didPresentKeypad {
+            keypad.alpha = 0
+            prompt.alpha = 0
+            if size.width < size.height {
+                keypadReady = false
+                didPresentKeypad = false
+            }
+        }
+        coordinator.animate(alongsideTransition: nil) { _ in
+            self.orientationTransitions = max(0, self.orientationTransitions - 1)
+            self.revealKeypadIfLandscape()
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        revealKeypadIfLandscape()
+    }
+
+    /// Launch can still be portrait for a moment because the photo picker needs that
+    /// orientation in Info.plist. Measure the keypad only after the scene is landscape.
+    private func revealKeypadIfLandscape() {
+        guard orientationTransitions == 0, view.bounds.width > view.bounds.height, keypad.bounds.height > 1 else { return }
+        if !keypadReady {
+            keypadReady = true
+            keypadDistance = keypad.bounds.height + view.safeAreaInsets.bottom + 28
+            keypad.transform = CGAffineTransform(translationX: 0, y: keypadDistance)
+        }
+        keypad.alpha = 1
+        prompt.alpha = 1
         presentKeypad()
     }
 
