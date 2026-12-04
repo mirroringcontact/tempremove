@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeMCPExecution": [
+      {
+        "command": ".cursor/hooks/graphify-watch.py"
+      }
+    ],
+    "afterMCPExecution": [
+      {
+        "command": ".cursor/hooks/graphify-watch.py"
+      }
+    ],
+    "preToolUse": [
+      {
+        "command": ".cursor/hooks/graphify-watch.py"
+      }
+    ],
+    "beforeReadFile": [
+      {
+        "command": ".cursor/hooks/graphify-watch.py"
+      }
+    ],
+    "beforeShellExecution": [
+      {
+        "command": ".cursor/hooks/graphify-watch.py"
+      }
+    ]
+  }
+}
