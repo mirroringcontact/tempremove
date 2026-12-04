@@ -485,9 +485,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     init() {
         let layout = UICollectionViewFlowLayout()
-        layout.minimumInteritemSpacing = 8
-        layout.minimumLineSpacing = 10
-        layout.sectionInset = UIEdgeInsets(top: 8, left: 16, bottom: 16, right: 16)
+        layout.minimumInteritemSpacing = 2
+        layout.minimumLineSpacing = 2
         collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(nibName: nil, bundle: nil)
     }
@@ -525,8 +524,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         collectionView.register(VideoCell.self, forCellWithReuseIdentifier: "Video")
         message.textAlignment = .center
         message.numberOfLines = 0
-        message.font = .systemFont(ofSize: 16, weight: .medium)
-        message.textColor = UIColor.white.withAlphaComponent(0.62)
+        message.textColor = .secondaryLabel
         collectionView.backgroundView = message
         NotificationCenter.default.addObserver(self, selector: #selector(reloadVideos),
                                                name: VideoLibrary.didChange, object: nil)
@@ -550,12 +548,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         closeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         closeButton.accessibilityLabel = "Назад"
         configure(importButton, symbol: "photo.badge.plus", action: #selector(importMedia))
-        let importWidth = importButton.widthAnchor.constraint(equalToConstant: 44)
-        importWidth.priority = .defaultHigh
-        importWidth.isActive = true
+        importButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         importButton.accessibilityLabel = "Импорт"
-        configure(selectButton, symbol: "checkmark.circle", action: #selector(selectionButtonClicked))
-        selectButton.accessibilityLabel = "Выбрать"
+        configure(selectButton, title: "Выбрать", action: #selector(selectionButtonClicked))
         configure(saveButton, title: "Сохранить в 'скрытое'", action: #selector(saveSelection))
         configure(deleteButton, symbol: "trash", action: #selector(confirmDeletion))
         deleteButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
@@ -563,14 +558,14 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         deleteButton.accessibilityLabel = "Удалить выбранные файлы"
 
         titleLabel.text = "Медиатека"
-        titleLabel.font = .systemFont(ofSize: 22, weight: .semibold)
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
         titleLabel.textColor = .white
         titleLabel.textAlignment = .left
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        subtitleLabel.font = .systemFont(ofSize: 13, weight: .medium)
-        subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.55)
+        subtitleLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        subtitleLabel.textColor = .secondaryLabel
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         subtitleLabel.accessibilityTraits = .updatesFrequently
@@ -580,12 +575,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         titles.spacing = 0
         titles.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        shadeGradient.colors = [
-            UIColor.black.cgColor,
-            UIColor.black.withAlphaComponent(0.72).cgColor,
-            UIColor.clear.cgColor
-        ]
-        shadeGradient.locations = [0, 0.62, 1]
+        shadeGradient.colors = [UIColor.black.withAlphaComponent(0.9).cgColor, UIColor.clear.cgColor]
         topShade.layer.addSublayer(shadeGradient)
         topShade.isUserInteractionEnabled = false
         view.addSubview(topShade)
@@ -595,13 +585,10 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         view.addSubview(header)
         closeButton.translatesAutoresizingMaskIntoConstraints = false
         selectButton.translatesAutoresizingMaskIntoConstraints = false
-        importButton.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(closeButton)
-        let actions = UIStackView(arrangedSubviews: [importButton, selectButton])
-        actions.spacing = 8
-        actions.alignment = .center
-        actions.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(actions)
+        view.addSubview(selectButton)
+        importButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(importButton)
         footer.spacing = 12
         footer.alignment = .center
         footer.addArrangedSubview(saveButton)
@@ -615,9 +602,11 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             closeButton.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
             header.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             header.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 10),
-            actions.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
-            actions.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-            header.trailingAnchor.constraint(lessThanOrEqualTo: actions.leadingAnchor, constant: -12),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: selectButton.leadingAnchor, constant: -12),
+            selectButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            selectButton.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+            importButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
+            importButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
             footer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
             footer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
             footer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
@@ -638,20 +627,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         let oldTop = collectionView.contentInset.top
         let wasAtTop = abs(collectionView.contentOffset.y + oldTop) < 1
         let top = header.frame.maxY + 8
-        let chrome = footer.isHidden ? view.bounds.height - view.safeAreaInsets.bottom : footer.frame.minY
-        let bottom = view.bounds.height - chrome + 8
-        if let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout {
-            let inset = UIEdgeInsets(
-                top: 8,
-                left: view.safeAreaInsets.left + 12,
-                bottom: 16,
-                right: view.safeAreaInsets.right + 12
-            )
-            if layout.sectionInset != inset {
-                layout.sectionInset = inset
-                collectionView.collectionViewLayout.invalidateLayout()
-            }
-        }
+        let chrome = footer.isHidden ? importButton.frame.minY : footer.frame.minY
+        let bottom = view.bounds.height - chrome + 12
         let insets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
         if collectionView.contentInset != insets {
             let delta = insets.top - oldTop
@@ -766,7 +743,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "Video", for: indexPath) as! VideoCell
-        let previewDimension = max(1, ceil(gridItemSize().width * traitCollection.displayScale))
+        let width = collectionView.bounds.inset(by: collectionView.adjustedContentInset).width
+        let cellWidth = floor((width - 8) / 5)
+        let previewDimension = max(1, ceil(cellWidth * traitCollection.displayScale))
         let item = videos[indexPath.item]
         cell.configure(item, previewDimension: previewDimension)
         cell.setSelectionMode(isSelectingVideos)
@@ -785,20 +764,11 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    private func gridItemSize() -> CGSize {
-        guard let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout else {
-            return CGSize(width: 240, height: 135)
-        }
-        let spacing = layout.minimumInteritemSpacing
-        let available = collectionView.bounds.width - layout.sectionInset.left - layout.sectionInset.right
-        let columns = max(CGFloat(2), min(CGFloat(4), floor((available + spacing) / (240 + spacing))))
-        let width = max(1, floor((available - spacing * (columns - 1)) / columns))
-        return CGSize(width: width, height: floor(width * 9 / 16))
-    }
-
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
                         sizeForItemAt indexPath: IndexPath) -> CGSize {
-        gridItemSize()
+        let width = collectionView.bounds.inset(by: collectionView.adjustedContentInset).width
+        let side = floor((width - 8) / 5)
+        return CGSize(width: side, height: side)
     }
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
@@ -1420,11 +1390,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         }
         refreshSubtitle()
         closeButton.isEnabled = !isPerformingAction
-        var selectConfiguration = selectButton.configuration
-        selectConfiguration?.title = isSelectingVideos ? "Готово" : nil
-        selectConfiguration?.image = isSelectingVideos ? nil : UIImage(systemName: "checkmark.circle")
-        selectButton.configuration = selectConfiguration
-        selectButton.accessibilityLabel = isSelectingVideos ? "Готово" : "Выбрать"
+        selectButton.configuration?.title = isSelectingVideos ? "Готово" : "Выбрать"
         selectButton.isEnabled = !isPerformingAction
         importButton.isHidden = isSelectingVideos
         importButton.isEnabled = !isImporting && !isPerformingAction
@@ -1657,7 +1623,6 @@ private final class VideoCell: UICollectionViewCell {
     private let thumbnail = UIImageView()
     private let scrim = Scrim()
     private let caption = UILabel()
-    private let kindIcon = UIImageView()
     private let checkmark = UIImageView()
     private var showsSelection = false
 
@@ -1671,14 +1636,10 @@ private final class VideoCell: UICollectionViewCell {
     }
 
     private func updateCheckmark() {
-        let selected = showsSelection && isSelected
         checkmark.isHidden = !showsSelection
-        checkmark.image = UIImage(systemName: selected ? "checkmark" : "circle")
-        checkmark.tintColor = .white
-        checkmark.backgroundColor = showsSelection ? UIColor.black.withAlphaComponent(0.45) : .clear
-        layer.borderWidth = selected ? 1.5 : 0
-        thumbnail.alpha = selected ? 0.72 : 1
-        accessibilityTraits = selected ? [.button, .selected] : .button
+        checkmark.image = UIImage(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+        checkmark.tintColor = .systemBlue
+        accessibilityTraits = isSelected && showsSelection ? [.button, .selected] : .button
         accessibilityValue = showsSelection ? (isSelected ? "Выбрано" : "Не выбрано") : nil
     }
     private var task: Task<Void, Never>?
@@ -1687,46 +1648,27 @@ private final class VideoCell: UICollectionViewCell {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        contentView.backgroundColor = UIColor(white: 0.08, alpha: 1)
-        contentView.layer.cornerRadius = 12
-        contentView.layer.cornerCurve = .continuous
-        contentView.clipsToBounds = true
-        layer.cornerRadius = 12
-        layer.cornerCurve = .continuous
-        layer.borderColor = UIColor.white.cgColor
         thumbnail.contentMode = .scaleAspectFill
         thumbnail.clipsToBounds = true
-        caption.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        caption.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         caption.textColor = .white
         caption.textAlignment = .right
-        kindIcon.image = UIImage(systemName: "photo", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
-        kindIcon.tintColor = .white
-        kindIcon.contentMode = .scaleAspectFit
-        kindIcon.isHidden = true
         thumbnail.translatesAutoresizingMaskIntoConstraints = false
         scrim.translatesAutoresizingMaskIntoConstraints = false
         scrim.isHidden = true
         caption.translatesAutoresizingMaskIntoConstraints = false
-        kindIcon.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(thumbnail)
         contentView.addSubview(scrim)
         contentView.addSubview(caption)
-        contentView.addSubview(kindIcon)
         checkmark.translatesAutoresizingMaskIntoConstraints = false
         checkmark.contentMode = .scaleAspectFit
-        checkmark.tintColor = .white
-        checkmark.clipsToBounds = true
-        checkmark.layer.cornerRadius = 13
+        checkmark.tintColor = .systemBlue
         contentView.addSubview(checkmark)
         NSLayoutConstraint.activate([
-            checkmark.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 8),
-            checkmark.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
+            checkmark.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            checkmark.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
             checkmark.widthAnchor.constraint(equalToConstant: 26),
             checkmark.heightAnchor.constraint(equalToConstant: 26),
-            kindIcon.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
-            kindIcon.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -7),
-            kindIcon.widthAnchor.constraint(equalToConstant: 14),
-            kindIcon.heightAnchor.constraint(equalToConstant: 14),
             thumbnail.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             thumbnail.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             thumbnail.topAnchor.constraint(equalTo: contentView.topAnchor),
@@ -1734,7 +1676,7 @@ private final class VideoCell: UICollectionViewCell {
             scrim.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             scrim.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             scrim.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            scrim.heightAnchor.constraint(equalTo: contentView.heightAnchor, multiplier: 0.55),
+            scrim.heightAnchor.constraint(equalTo: contentView.heightAnchor, multiplier: 0.42),
             caption.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
             caption.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
             caption.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4)
@@ -1751,18 +1693,13 @@ private final class VideoCell: UICollectionViewCell {
         generator?.cancelAllCGImageGeneration()
         thumbnail.image = nil
         caption.text = nil
-        kindIcon.isHidden = true
         scrim.isHidden = true
         mediaURL = nil
         setSelectionMode(false)
     }
 
     func configure(_ video: SavedMedia, previewDimension: CGFloat) {
-        scrim.isHidden = false
-        kindIcon.isHidden = video.isVideo
-        if !video.isVideo {
-            caption.text = nil
-        }
+        scrim.isHidden = !video.isVideo
         let date = video.date.formatted(.dateTime.day().month().year())
         if mediaURL != video.url {
             task?.cancel()
