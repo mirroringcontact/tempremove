@@ -2,6 +2,8 @@ import UIKit
 import Photos
 
 final class DeviceMediaPickerController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     var onImport: (([PHAsset]) -> Void)?
     private struct AlbumChoice {
         let id: String

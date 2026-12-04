@@ -94,38 +94,87 @@ enum VideoLibrary {
         try directory("RecordingStaging").appendingPathComponent(UUID().uuidString + ".mp4")
     }
 
-    private static func currentAccountName() -> String {
-        lock.lock()
-        defer { lock.unlock() }
-        return signedInAccount
+    /// Drops the abandoned Realm experiment and keeps any already-decrypted
+    /// cache files as regular library items.
+    private static func removeAbandonedRealmStore() {
+        let fm = FileManager.default
+        if let support = try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                     appropriateFor: nil, create: false) {
+            try? fm.removeItem(at: support.appendingPathComponent("Database", isDirectory: true))
+            try? fm.removeItem(at: support.appendingPathComponent("last-library-error.txt"))
+        }
+        guard let caches = try? fm.url(for: .cachesDirectory, in: .userDomainMask,
+                                       appropriateFor: nil, create: false) else { return }
+        let cache = caches.appendingPathComponent("MediaCache", isDirectory: true)
+        if let library = try? libraryDirectory(),
+           let files = try? fm.contentsOfDirectory(at: cache, includingPropertiesForKeys: [.isRegularFileKey]) {
+            for file in files {
+                guard let type = UTType(filenameExtension: file.pathExtension),
+                      type.conforms(to: .movie) || type.conforms(to: .image) else { continue }
+                let destination = library.appendingPathComponent(file.lastPathComponent)
+                if fm.fileExists(atPath: destination.path) { continue }
+                try? fm.moveItem(at: file, to: destination)
+            }
+        }
+        try? fm.removeItem(at: cache)
     }
 
-    private static func accountDirectory(_ account: String) throws -> URL {
-        _ = try libraryDirectory()
-        let folder = try directory("Accounts").appendingPathComponent(account, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        protect(folder)
-        return folder
+    private static func isLibraryFile(_ url: URL) -> Bool {
+        guard let library = try? libraryDirectory() else { return false }
+        return url.standardizedFileURL.deletingLastPathComponent() == library.standardizedFileURL
+    }
+
+    /// Copies a file into the signed-in account folder and stamps it as newly added.
+    private static func copyIntoLibrary(_ source: URL) throws {
+        let ext = source.pathExtension.isEmpty ? "dat" : source.pathExtension
+        let destination = try libraryDirectory().appendingPathComponent(UUID().uuidString + "." + ext)
+        try FileManager.default.copyItem(at: source, to: destination)
+        let added = Date()
+        try FileManager.default.setAttributes([.creationDate: added, .modificationDate: added],
+                                              ofItemAtPath: destination.path)
+        protect(destination)
+    }
+
+    private static func moveIntoLibrary(_ source: URL) throws {
+        let ext = source.pathExtension.isEmpty ? "dat" : source.pathExtension
+        let destination = try libraryDirectory().appendingPathComponent(UUID().uuidString + "." + ext)
+        try FileManager.default.moveItem(at: source, to: destination)
+        let added = Date()
+        try FileManager.default.setAttributes([.creationDate: added, .modificationDate: added],
+                                              ofItemAtPath: destination.path)
+        protect(destination)
+    }
+
+    static func prepareStorage() {
+        _ = try? libraryDirectory()
+        removeAbandonedRealmStore()
     }
 
     static func save(_ source: URL) throws {
-        _ = try RealmMediaStore.ingest(fileAt: source, account: currentAccountName(), addedAt: Date())
-        try? FileManager.default.removeItem(at: source)
+        let destination = try libraryDirectory().appendingPathComponent(source.lastPathComponent)
+        if FileManager.default.fileExists(atPath: destination.path) {
+            try FileManager.default.removeItem(at: destination)
+        }
+        try FileManager.default.moveItem(at: source, to: destination)
+        protect(destination)
         DispatchQueue.main.async { NotificationCenter.default.post(name: didChange, object: nil) }
     }
 
     static func videos() throws -> [SavedMedia] {
-        RealmMediaStore.reclaimDisk()
-        // Anything still lying as a plain file moves into the encrypted store first.
-        let owner = try accountDirectory(LibraryUser.owner.storageName)
-        let guest = try accountDirectory(LibraryUser.guest.storageName)
-        try RealmMediaStore.migratePlaintext(in: [
-            (folder: owner, account: LibraryUser.owner.storageName),
-            (folder: guest, account: LibraryUser.guest.storageName)
-        ])
-        return try RealmMediaStore.list(account: currentAccountName()).map { media in
-            SavedMedia(url: try RealmMediaStore.materializedURL(for: media), date: media.addedAt)
+        removeAbandonedRealmStore()
+        return try FileManager.default.contentsOfDirectory(
+            at: libraryDirectory(),
+            includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey]
+        )
+        .compactMap { url -> SavedMedia? in
+            let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey])
+            guard values?.isRegularFile == true,
+                  let type = UTType(filenameExtension: url.pathExtension),
+                  type.conforms(to: .movie) || type.conforms(to: .image) else { return nil }
+            let added = values?.contentModificationDate ?? values?.creationDate ?? .distantPast
+            return SavedMedia(url: url, date: added)
         }
+        .sorted { $0.date > $1.date }
     }
 
     static func importItem(from asset: PHAsset,
@@ -166,7 +215,7 @@ enum VideoLibrary {
                         return
                     }
                     do {
-                        _ = try RealmMediaStore.ingest(fileAt: url, account: currentAccountName(), addedAt: Date())
+                        try copyIntoLibrary(url)
                         progress.completedUnitCount = 1000
                         continuation.resume()
                     } catch {
@@ -203,7 +252,7 @@ enum VideoLibrary {
                 do {
                     defer { try? FileManager.default.removeItem(at: staging) }
                     if let error { throw error }
-                    _ = try RealmMediaStore.ingest(fileAt: staging, account: currentAccountName(), addedAt: Date())
+                    try moveIntoLibrary(staging)
                     progress.completedUnitCount = 1000
                     continuation.resume()
                 } catch { continuation.resume(throwing: error) }
@@ -211,11 +260,11 @@ enum VideoLibrary {
         }
     }
 
-    /// The Photos fetch skips hidden items even when asked to include them. The picker can still hand over the file the user selected.
+    /// Hidden-album items often only expose private Photos types. Try those last,
+    /// after the original QuickTime/HEIC identifiers.
     static func importProvider(_ provider: NSItemProvider,
                                reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
         let identifiers = Self.providerTypeIdentifiers(for: provider)
-        guard !identifiers.isEmpty else { throw CocoaError(.fileReadUnknown) }
         var lastError: Error?
         for type in identifiers {
             do {
@@ -225,23 +274,21 @@ enum VideoLibrary {
                 lastError = error
             }
         }
+        if provider.canLoadObject(ofClass: UIImage.self) {
+            do {
+                try await loadProviderImage(provider)
+                return
+            } catch {
+                lastError = error
+            }
+        }
         throw lastError ?? CocoaError(.fileReadUnknown)
     }
 
-    /// Only concrete public types. Generic `public.movie` / `public.audiovisual-content`
-    /// let Photos pick a private transcode like `mail-movie-export`, which crashes the helper.
     private static func providerTypeIdentifiers(for provider: NSItemProvider) -> [String] {
-        let skip = { (identifier: String) -> Bool in
-            identifier.hasPrefix("com.apple.private")
-                || identifier.contains("export")
-                || identifier == UTType.movie.identifier
-                || identifier == UTType.audiovisualContent.identifier
-                || identifier == UTType.image.identifier
-                || identifier == UTType.item.identifier
-                || identifier == UTType.data.identifier
-                || identifier == UTType.content.identifier
-        }
-        let registered = provider.registeredTypeIdentifiers.filter { !skip($0) }
+        let skip: Set<String> = [
+            UTType.item.identifier, UTType.data.identifier, UTType.content.identifier
+        ]
         let preferred = [
             UTType.quickTimeMovie.identifier,
             UTType.mpeg4Movie.identifier,
@@ -250,18 +297,20 @@ enum VideoLibrary {
             UTType.jpeg.identifier,
             UTType.png.identifier,
             UTType.tiff.identifier,
-            UTType.gif.identifier
+            UTType.gif.identifier,
+            UTType.movie.identifier,
+            UTType.image.identifier
         ]
         var ordered: [String] = []
-        for identifier in preferred where registered.contains(identifier) && !ordered.contains(identifier) {
+        func add(_ identifier: String) {
+            guard !identifier.isEmpty, !skip.contains(identifier), !ordered.contains(identifier) else { return }
             ordered.append(identifier)
         }
-        for identifier in registered where !ordered.contains(identifier) {
-            let type = UTType(identifier)
-            if type?.conforms(to: .audiovisualContent) == true || type?.conforms(to: .image) == true {
-                ordered.append(identifier)
-            }
+        for identifier in preferred where provider.hasItemConformingToTypeIdentifier(identifier)
+            || provider.registeredTypeIdentifiers.contains(identifier) {
+            add(identifier)
         }
+        for identifier in provider.registeredTypeIdentifiers { add(identifier) }
         return ordered
     }
 
@@ -272,10 +321,7 @@ enum VideoLibrary {
                 do {
                     if let error { throw error }
                     guard let url else { throw CocoaError(.fileReadUnknown) }
-                    // Ingest from Photos' temp file directly: the URL is valid until
-                    // this callback returns, and a staging copy would need another
-                    // full-size duplicate on disk.
-                    _ = try RealmMediaStore.ingest(fileAt: url, account: currentAccountName(), addedAt: Date())
+                    try copyProviderFile(url, accessingSecurityScope: true)
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)
@@ -283,6 +329,31 @@ enum VideoLibrary {
             }
             reportProgress(progress)
         }
+    }
+
+    private static func copyProviderFile(_ url: URL, accessingSecurityScope: Bool) throws {
+        let scoped = accessingSecurityScope && url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        try copyIntoLibrary(url)
+    }
+
+    private static func loadProviderImage(_ provider: NSItemProvider) async throws {
+        let image: UIImage = try await withCheckedThrowingContinuation { continuation in
+            _ = provider.loadObject(ofClass: UIImage.self) { object, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else if let image = object as? UIImage {
+                    continuation.resume(returning: image)
+                } else {
+                    continuation.resume(throwing: CocoaError(.fileReadUnknown))
+                }
+            }
+        }
+        guard let data = image.jpegData(compressionQuality: 0.92) else { throw CocoaError(.fileWriteUnknown) }
+        let staging = try directory("RecordingStaging")
+            .appendingPathComponent(UUID().uuidString + ".jpg")
+        try data.write(to: staging, options: .atomic)
+        try moveIntoLibrary(staging)
     }
 
     static func saveEditedVideo(source: URL, start: Double, end: Double, crop: CGRect?, muted: Bool,
@@ -341,7 +412,7 @@ enum VideoLibrary {
 
         let destination = try directory("RecordingStaging")
             .appendingPathComponent(".editing-\(UUID().uuidString).mp4")
-        let originalID = replacingOriginal ? RealmMediaStore.mediaID(forFileURL: source) : nil
+        let replacing = replacingOriginal && isLibraryFile(source)
         guard let session = AVAssetExportSession(asset: composition,
                                                  presetName: AVAssetExportPresetHighestQuality)
         else { throw CocoaError(.fileWriteUnknown) }
@@ -374,18 +445,18 @@ enum VideoLibrary {
         }
         polling.cancel()
         reportProgress(1)
-        do {
-            if let originalID {
-                try RealmMediaStore.replaceContents(of: originalID, fileAt: destination)
-                ThumbnailCache.images.removeObject(forKey: source as NSURL)
-            } else {
-                _ = try RealmMediaStore.ingest(fileAt: destination, account: currentAccountName(), addedAt: Date())
-            }
-        } catch {
-            try? FileManager.default.removeItem(at: destination)
-            throw error
+        let added = Date()
+        if replacing {
+            let original = try? source.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+            _ = try FileManager.default.replaceItemAt(source, withItemAt: destination)
+            try FileManager.default.setAttributes(
+                [.creationDate: original?.creationDate ?? added,
+                 .modificationDate: original?.contentModificationDate ?? added],
+                ofItemAtPath: source.path)
+            ThumbnailCache.images.removeObject(forKey: source as NSURL)
+        } else {
+            try moveIntoLibrary(destination)
         }
-        try? FileManager.default.removeItem(at: destination)
         DispatchQueue.main.async { NotificationCenter.default.post(name: didChange, object: nil) }
     }
 
@@ -395,11 +466,17 @@ enum VideoLibrary {
             .appendingPathComponent(".editing-\(UUID().uuidString).jpg")
         try data.write(to: staging, options: .atomic)
         defer { try? FileManager.default.removeItem(at: staging) }
-        if let original, let originalID = RealmMediaStore.mediaID(forFileURL: original) {
-            try RealmMediaStore.replaceContents(of: originalID, fileAt: staging)
+        if let original, isLibraryFile(original) {
+            let added = Date()
+            let values = try? original.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+            _ = try FileManager.default.replaceItemAt(original, withItemAt: staging)
+            try FileManager.default.setAttributes(
+                [.creationDate: values?.creationDate ?? added,
+                 .modificationDate: values?.contentModificationDate ?? added],
+                ofItemAtPath: original.path)
             ThumbnailCache.images.removeObject(forKey: original as NSURL)
         } else {
-            _ = try RealmMediaStore.ingest(fileAt: staging, account: currentAccountName(), addedAt: Date())
+            try moveIntoLibrary(staging)
         }
         DispatchQueue.main.async { NotificationCenter.default.post(name: didChange, object: nil) }
     }
@@ -425,7 +502,36 @@ enum VideoLibrary {
     }
 }
 
+/// PHPickerViewController cannot be subclassed (Photos asserts in init).
+/// Host it so Hidden-album Face ID can rotate to portrait.
+private final class ImportPhotoPickerHost: UIViewController {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+
+    let picker: PHPickerViewController
+
+    init(configuration: PHPickerConfiguration, delegate: PHPickerViewControllerDelegate) {
+        picker = PHPickerViewController(configuration: configuration)
+        picker.delegate = delegate
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .fullScreen
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init(configuration:delegate:)") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        addChild(picker)
+        picker.view.frame = view.bounds
+        picker.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(picker.view)
+        picker.didMove(toParent: self)
+    }
+}
+
 final class VideoLibraryViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate, PHPickerViewControllerDelegate {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     var onClose: (() -> Void)?
     private let collectionView: UICollectionView
     private let header = UIStackView()
@@ -437,7 +543,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     private var titleAvoidsSelect: NSLayoutConstraint?
     private let importButton = UIButton()
     private let selectButton = UIButton()
-    private let shareRealmButton = UIButton()
     private let saveButton = UIButton()
     private let deleteButton = UIButton()
     private let importStatus = UIStackView()
@@ -545,8 +650,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         closeButton.accessibilityLabel = "Закрыть библиотеку"
         configure(importButton, title: "Импорт", action: #selector(importMedia))
         configure(selectButton, title: "Выбрать", action: #selector(selectionButtonClicked))
-        configure(shareRealmButton, title: "Realm", symbol: "square.and.arrow.up", action: #selector(shareRealm))
-        shareRealmButton.accessibilityLabel = "Поделиться базой Realm"
         configure(saveButton, title: "Сохранить", symbol: "square.and.arrow.down", action: #selector(saveSelection))
         configure(deleteButton, symbol: "trash", action: #selector(confirmDeletion))
         deleteButton.configuration?.baseForegroundColor = .systemRed
@@ -566,7 +669,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         view.addSubview(topShade)
         let spacer = UIView()
         spacer.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
-        let row = UIStackView(arrangedSubviews: [closeButton, spacer, importButton, selectButton, shareRealmButton])
+        let row = UIStackView(arrangedSubviews: [closeButton, spacer, importButton, selectButton])
         row.spacing = 12
         row.alignment = .center
         let progressRow = UIStackView(arrangedSubviews: [importSpinner, importLabel])
@@ -1351,8 +1454,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         importButton.configuration?.title = isImporting ? "Импорт…" : "Импорт"
         importButton.isHidden = isSelectingVideos
         importButton.isEnabled = !isImporting && !isPerformingAction
-        shareRealmButton.isHidden = isSelectingVideos
-        shareRealmButton.isEnabled = !isImporting && !isPerformingAction
         titleAvoidsImport?.isActive = !importButton.isHidden
         titleAvoidsSelect?.isActive = importButton.isHidden
         saveButton.isEnabled = !selectedURLs.isEmpty && !isPerformingAction
@@ -1361,49 +1462,19 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         view.setNeedsLayout()
     }
 
-    @objc private func shareRealm() {
-        guard !isPerformingAction, !isImporting else { return }
-        ButtonHaptics.shared.play()
-        Task { [weak self] in
-            do {
-                let urls = try await Task.detached { try RealmMediaStore.exportRealmCopies() }.value
-                guard let self else { return }
-                guard !urls.isEmpty else {
-                    showResult("База Realm пока пуста.")
-                    return
-                }
-                let activity = UIActivityViewController(activityItems: urls, applicationActivities: nil)
-                activity.popoverPresentationController?.sourceView = shareRealmButton
-                activity.popoverPresentationController?.sourceRect = shareRealmButton.bounds
-                present(activity, animated: true)
-            } catch {
-                self?.showResult("Не удалось подготовить базу Realm.\n" + error.localizedDescription)
-            }
-        }
-    }
-
     @objc private func importMedia() {
         guard !isImporting, !isPerformingAction else { return }
         ButtonHaptics.shared.play()
-        Task { [weak self] in
-            let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-            guard let self else { return }
-            guard status == .authorized || status == .limited else {
-                showResult("Разрешите доступ к Фото в настройках")
-                return
-            }
-            var configuration = PHPickerConfiguration(photoLibrary: .shared())
-            configuration.filter = .any(of: [.images, .videos])
-            configuration.selectionLimit = 0
-            configuration.preferredAssetRepresentationMode = .current
-            let picker = PHPickerViewController(configuration: configuration)
-            picker.delegate = self
-            present(picker, animated: true)
-        }
+        var configuration = PHPickerConfiguration()
+        configuration.filter = .any(of: [.images, .videos])
+        configuration.selectionLimit = 0
+        configuration.preferredAssetRepresentationMode = .current
+        let host = ImportPhotoPickerHost(configuration: configuration, delegate: self)
+        present(host, animated: true)
     }
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
-        picker.dismiss(animated: true)
+        dismiss(animated: true)
         guard !results.isEmpty else { return }
         importPickerResults(results)
     }
@@ -1456,16 +1527,13 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
                 }
                 do {
                     if let identifier = result.assetIdentifier, let asset = assets[identifier] {
-                        // Never fall back to NSItemProvider for a resolved asset: the Photos
-                        // helper crashes on large videos and masks the real PhotoKit error.
-                        try await VideoLibrary.importItem(from: asset, reportProgress: report)
-                    } else if result.itemProvider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
-                              !result.itemProvider.hasItemConformingToTypeIdentifier(UTType.movie.identifier) {
-                        try await VideoLibrary.importProvider(result.itemProvider, reportProgress: report)
+                        do {
+                            try await VideoLibrary.importItem(from: asset, reportProgress: report)
+                        } catch {
+                            try await VideoLibrary.importProvider(result.itemProvider, reportProgress: report)
+                        }
                     } else {
-                        throw NSError(domain: "Import", code: 1, userInfo: [
-                            NSLocalizedDescriptionKey: "Не удалось прочитать видео из Фото. Выбери его ещё раз — большой файл нельзя забирать через системный пикер."
-                        ])
+                        try await VideoLibrary.importProvider(result.itemProvider, reportProgress: report)
                     }
                 } catch {
                     failures += 1
@@ -1558,7 +1626,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             let failures = await Task.detached {
                 var failures: [URL: String] = [:]
                 for url in urls {
-                    do { try RealmMediaStore.deleteStoredMedia(at: url) }
+                    do { try FileManager.default.removeItem(at: url) }
                     catch { failures[url] = error.localizedDescription }
                 }
                 return failures
@@ -1763,6 +1831,8 @@ private final class FittedVideoView: UIView {
 }
 
 final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecognizerDelegate {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     var onClose: (() -> Void)?
     var isReadyToPage: Bool { zoom <= 1.01 }
     private var zoom: CGFloat = 1
@@ -2175,6 +2245,8 @@ final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecogn
 }
 
 private final class PhotoViewController: UIViewController, UIScrollViewDelegate {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     private var currentURL: URL
     var isReadyToPage: Bool { scrollView.zoomScale <= 1.01 }
     private let scrollView = UIScrollView()

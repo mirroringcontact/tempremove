@@ -12,7 +12,9 @@ import AVKit
 import Darwin
  
 final class ViewController: UIViewController, UIGestureRecognizerDelegate {
- 
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+
     @IBOutlet weak var darkView: UIView!
     @IBOutlet weak var videoView: UIView!
     @IBOutlet weak var leftBottomView: UIView!

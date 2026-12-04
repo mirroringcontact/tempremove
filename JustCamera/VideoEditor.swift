@@ -2,6 +2,8 @@ import UIKit
 import AVFoundation
 
 final class VideoEditorViewController: UIViewController {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     private enum Mode { case trim, crop, sound }
 
     private let sourceURL: URL

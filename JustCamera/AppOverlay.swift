@@ -33,6 +33,8 @@ struct AppAlertAction {
 }
 
 final class AppAlertController: UIViewController {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     private let message: String?
     private var actions: [AppAlertAction] = []
 

@@ -9,7 +9,7 @@ enum LayoutDiagnostics {
     private static func log(_ text: String, label: String) {
         guard lastOutput[label] != text else { return }
         lastOutput[label] = text
-        print("[Layout] \(label)\n\(text)")
+//        print("[Layout] \(label)\n\(text)")
     }
 
     static func view(_ view: UIView, label: String) {

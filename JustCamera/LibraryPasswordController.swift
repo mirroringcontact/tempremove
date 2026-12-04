@@ -1,6 +1,8 @@
 import UIKit
 
 final class LibraryPasswordController: UIViewController {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscapeRight }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     var onSubmit: ((LibraryUser) -> Void)?
     var onCancel: (() -> Void)?
     private var entry = ""
