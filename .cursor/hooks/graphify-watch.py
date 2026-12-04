@@ -210,16 +210,20 @@ def blocks_heavy(data):
     """True when the tool would pull a whole large file into the transcript."""
     event = data.get("hook_event_name")
     if event == "beforeReadFile":
-        return is_heavy(data.get("file_path"))
+        if not is_heavy(data.get("file_path")):
+            return False
+        # An edit loads the file as a headless read so it can apply a snippet.
+        # An agent Read carries the conversation model and would copy the file
+        # into the chat.
+        return str(data.get("model") or "") != "headless"
     if event == "beforeShellExecution":
         return command_dumps_heavy(data.get("command"))
     name = str(data.get("tool_name") or "")
     payload = tool_input(data)
     if name == "Shell":
         return command_dumps_heavy(payload.get("command"))
-    if name == "Read":
-        path = payload.get("path") or payload.get("file_path") or ""
-        return is_heavy(path)
+    # StrReplace is presented as a Read of the file it patches. beforeReadFile
+    # is what keeps that file out of the chat.
     return False
 
 
