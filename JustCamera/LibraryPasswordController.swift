@@ -256,12 +256,11 @@ final class LibraryPasswordController: UIViewController {
     private func close(user: LibraryUser?) {
         let submit = onSubmit
         let cancel = onCancel
+        if let user {
+            submit?(user)
+        }
         closeAppOverlay {
-            if let user {
-                submit?(user)
-            } else {
-                cancel?()
-            }
+            if user == nil { cancel?() }
         }
     }
 }

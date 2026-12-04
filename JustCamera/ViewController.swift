@@ -171,8 +171,10 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         password.allowsCancel = false
         password.onSubmit = { [weak self] user in
             VideoLibrary.signIn(user)
-            self?.isAppLocked = false
-            self?.appLockController = nil
+            guard let self else { return }
+            isAppLocked = false
+            showCameraAfterUnlock()
+            appLockController = nil
         }
         appLockController = password
         showOverlay(password)
@@ -236,6 +238,56 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             self.isLibraryTransitioning = false
             LayoutDiagnostics.view(library.view, label: "Library.container.opened")
         }
+    }
+
+    /// The lock succeeded, so the camera is the screen that stays. The library,
+    /// an open viewer, and anything presented from them are removed underneath
+    /// the lock, which is still dismissing.
+    private func showCameraAfterUnlock() {
+        let covering = overlays.filter { $0 !== appLockController }
+        for controller in covering {
+            overlays.removeAll { $0 === controller }
+            closingOverlays.remove(ObjectIdentifier(controller))
+            controller.willMove(toParent: nil)
+            controller.beginAppearanceTransition(false, animated: false)
+            controller.view.removeFromSuperview()
+            controller.endAppearanceTransition()
+            controller.removeFromParent()
+        }
+
+        if let controller = videoController {
+            controller.player?.pause()
+            controller.willMove(toParent: nil)
+            controller.beginAppearanceTransition(false, animated: false)
+            controller.view.removeFromSuperview()
+            controller.endAppearanceTransition()
+            controller.removeFromParent()
+            videoController = nil
+            onVideoClosed = nil
+            clearLibraryMediaOnTV()
+        }
+
+        if let library = libraryController {
+            library.dismiss(animated: false)
+            library.willMove(toParent: nil)
+            let stillVisible = library.view.window != nil && !library.view.isHidden
+            if stillVisible {
+                library.beginAppearanceTransition(false, animated: false)
+            }
+            library.view.removeFromSuperview()
+            if stillVisible {
+                library.endAppearanceTransition()
+            }
+            library.removeFromParent()
+            libraryController = nil
+        }
+
+        isLibraryTransitioning = false
+        if overlays.isEmpty { view.accessibilityElements = nil }
+        displayRegistration?.isEnabled = true
+        endLibraryPlayback()
+        resumeCaptureSession()
+        becomeFirstResponder()
     }
 
     private func closeLibrary() {

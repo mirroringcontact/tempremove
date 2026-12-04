@@ -437,7 +437,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     private let closeButton = UIButton()
     private let titleLabel = UILabel()
-    private let subtitleIcon = UIImageView()
     private let subtitleLabel = UILabel()
     private let importButton = UIButton()
     private let selectButton = UIButton()
@@ -560,33 +559,21 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         deleteButton.accessibilityLabel = "Удалить выбранные файлы"
 
         titleLabel.text = "Медиатека"
-        titleLabel.font = .systemFont(ofSize: 34, weight: .bold)
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
         titleLabel.textColor = .white
         titleLabel.textAlignment = .left
         titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.adjustsFontSizeToFitWidth = true
-        titleLabel.minimumScaleFactor = 0.6
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        subtitleIcon.tintColor = .white
-        subtitleIcon.contentMode = .scaleAspectFit
-        subtitleIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        subtitleIcon.setContentHuggingPriority(.required, for: .horizontal)
-        subtitleIcon.widthAnchor.constraint(equalToConstant: 16).isActive = true
-        subtitleIcon.heightAnchor.constraint(equalToConstant: 16).isActive = true
-        subtitleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-        subtitleLabel.textColor = UIColor.white.withAlphaComponent(0.92)
+        subtitleLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        subtitleLabel.textColor = .secondaryLabel
         subtitleLabel.lineBreakMode = .byTruncatingTail
         subtitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         subtitleLabel.accessibilityTraits = .updatesFrequently
-        let subtitleRow = UIStackView(arrangedSubviews: [subtitleIcon, subtitleLabel])
-        subtitleRow.axis = .horizontal
-        subtitleRow.alignment = .center
-        subtitleRow.spacing = 6
-        let titles = UIStackView(arrangedSubviews: [titleLabel, subtitleRow])
+        let titles = UIStackView(arrangedSubviews: [titleLabel, subtitleLabel])
         titles.axis = .vertical
         titles.alignment = .leading
-        titles.spacing = 2
+        titles.spacing = 0
         titles.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
         shadeGradient.colors = [UIColor.black.withAlphaComponent(0.9).cgColor, UIColor.clear.cgColor]
@@ -614,11 +601,11 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         NSLayoutConstraint.activate([
             closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
             closeButton.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+            header.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
+            header.leadingAnchor.constraint(equalTo: closeButton.trailingAnchor, constant: 10),
+            header.trailingAnchor.constraint(lessThanOrEqualTo: selectButton.leadingAnchor, constant: -12),
             selectButton.centerYAnchor.constraint(equalTo: closeButton.centerYAnchor),
             selectButton.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-            header.topAnchor.constraint(equalTo: closeButton.bottomAnchor, constant: 12),
-            header.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
-            header.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
             importButton.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
             importButton.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
             footer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
@@ -1395,20 +1382,15 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     private func refreshSubtitle() {
         if let actionStatus {
-            subtitleIcon.isHidden = true
             subtitleLabel.text = actionStatus
             return
         }
         if isImporting {
-            subtitleIcon.isHidden = false
-            subtitleIcon.image = UIImage(systemName: "arrow.down.circle.fill")
             if subtitleLabel.text?.hasPrefix("Импорт") != true {
                 subtitleLabel.text = "Импорт…"
             }
             return
         }
-        subtitleIcon.isHidden = false
-        subtitleIcon.image = UIImage(systemName: "photo.on.rectangle")
         let count = videos.count
         subtitleLabel.text = "\(count) \(Self.filesWord(count)), \(Self.sizeText(libraryByteCount))"
     }
@@ -1560,8 +1542,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         let key = "\(file)-\(percent)"
         guard key != shownImportKey else { return }
         shownImportKey = key
-        subtitleIcon.isHidden = false
-        subtitleIcon.image = UIImage(systemName: "arrow.down.circle.fill")
         subtitleLabel.text = "Импорт \(file)/\(total)" + (hasProgress ? " · \(percent)%" : " · Ожидание…")
     }
 
