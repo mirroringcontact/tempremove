@@ -15,6 +15,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     @IBOutlet weak var flipButton: UIButton!
     @IBOutlet weak var libraryButton: UIButton!
     @IBOutlet weak var recordButton: UIButton!
+    @IBOutlet weak var qualityButton: UIButton!
     
     let sessionQueue = DispatchQueue(label: "camera.session.queue")
     let videoOutputQueue = DispatchQueue(label: "camera.video.output.queue")
@@ -79,6 +80,17 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     // Width / height of the on-screen preview. The saved frame uses this aspect so it keeps the full screen width.
     var recordingPixelAspect: CGFloat = 16.0 / 9.0
     fileprivate var currentZoom: ZoomLevel = .defaultZoom
+    var captureQuality: CaptureQuality = .uhd4K
+    var qualityChangeID = 0
+    private let qualityTitleLabel: UILabel = {
+        let label = UILabel()
+        label.font = .systemFont(ofSize: 22, weight: .semibold)
+        label.textColor = .white
+        label.textAlignment = .center
+        label.alpha = 0
+        label.isUserInteractionEnabled = false
+        return label
+    }()
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -95,8 +107,9 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         flipButton.addGestureRecognizer(cameraHold)
         setupRemoteControlEvents()
         observeAudioRouteChanges()
+        installQualityTitle()
         setupCaptureSession()
-        self.prepareWriterToSaveVideoToDiskWithoutDelay()
+        prepareWriterToSaveVideoToDiskWithoutDelay()
     }
 
     override func viewDidLayoutSubviews() {
@@ -443,6 +456,46 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         }
     }
 
+    @IBAction func qualityClicked(_ sender: UIButton) {
+        ButtonHaptics.shared.play()
+        guard !isWarmingUp else { return }
+        guard !writerQueue.sync(execute: { isRecording }) else { return }
+        let requested = captureQuality.toggled()
+        captureQuality = requested
+        showQualityTitleBriefly()
+        qualityChangeID += 1
+        let changeID = qualityChangeID
+        sessionQueue.async { [weak self] in
+            self?.applyCaptureQuality(requested, changeID: changeID)
+        }
+    }
+
+    func installQualityTitle() {
+        var config = qualityButton.configuration ?? .plain()
+        config.title = nil
+        qualityButton.configuration = config
+        qualityTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        qualityButton.addSubview(qualityTitleLabel)
+        NSLayoutConstraint.activate([
+            qualityTitleLabel.centerXAnchor.constraint(equalTo: qualityButton.centerXAnchor),
+            qualityTitleLabel.centerYAnchor.constraint(equalTo: qualityButton.centerYAnchor)
+        ])
+    }
+
+    func showQualityTitleBriefly() {
+        qualityTitleLabel.layer.removeAllAnimations()
+        qualityTitleLabel.text = captureQuality.title
+        qualityTitleLabel.alpha = 0
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            self.qualityTitleLabel.alpha = 1
+        } completion: { finished in
+            guard finished else { return }
+            UIView.animate(withDuration: 0.25, delay: 1, options: [.curveEaseIn, .allowUserInteraction]) {
+                self.qualityTitleLabel.alpha = 0
+            }
+        }
+    }
+
     @IBAction func toogleZoomClicked(_ sender: UIButton) {
         ButtonHaptics.shared.play()
         guard let device = currentVideoInput?.device else { return }
@@ -485,6 +538,36 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         return (info.kp_proc.p_flag & P_TRACED) != 0
     }
 
+}
+
+enum CaptureQuality: Equatable {
+    case uhd4K
+    case hd1920
+
+    var title: String {
+        switch self {
+        case .uhd4K:
+            return "4K"
+        case .hd1920:
+            return "1920"
+        }
+    }
+
+    func toggled() -> CaptureQuality {
+        switch self {
+        case .uhd4K:
+            return .hd1920
+        case .hd1920:
+            return .uhd4K
+        }
+    }
+
+    func preset(supports4K: Bool) -> AVCaptureSession.Preset {
+        if self == .uhd4K, supports4K {
+            return .hd4K3840x2160
+        }
+        return .hd1920x1080
+    }
 }
 
 private enum ZoomLevel: CGFloat {

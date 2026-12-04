@@ -113,12 +113,6 @@ extension ViewController {
             self.setupAudioSession()
             self.captureSession.beginConfiguration()
 
-            if self.captureSession.canSetSessionPreset(.hd4K3840x2160) {
-                self.captureSession.sessionPreset = .hd4K3840x2160
-            } else {
-                self.captureSession.sessionPreset = .hd1920x1080
-            }
-
             do {
                 try self.configureVideoInput(position: self.currentCameraPosition)
                 try self.configureAudioInput()
@@ -133,9 +127,11 @@ extension ViewController {
                 return
             }
 
+            let appliedQuality = self.setCapturePreset(for: .uhd4K)
             self.captureSession.commitConfiguration()
 
             DispatchQueue.main.async {
+                self.captureQuality = appliedQuality
                 self.previewLayer = AVCaptureVideoPreviewLayer(session: self.captureSession)
                 self.previewLayer.backgroundColor = UIColor.black.cgColor
                 self.previewLayer.videoGravity = .resizeAspectFill
@@ -154,6 +150,28 @@ extension ViewController {
                 }
             }
         }
+    }
+
+    func applyCaptureQuality(_ requested: CaptureQuality, changeID: Int) {
+        captureSession.beginConfiguration()
+        let applied = setCapturePreset(for: requested)
+        captureSession.commitConfiguration()
+        DispatchQueue.main.async { [weak self] in
+            guard let self, changeID == qualityChangeID else { return }
+            let corrected = captureQuality != applied
+            captureQuality = applied
+            if corrected {
+                showQualityTitleBriefly()
+            }
+        }
+    }
+
+    func setCapturePreset(for quality: CaptureQuality) -> CaptureQuality {
+        let preset = quality.preset(supports4K: captureSession.canSetSessionPreset(.hd4K3840x2160))
+        if captureSession.canSetSessionPreset(preset) {
+            captureSession.sessionPreset = preset
+        }
+        return captureSession.sessionPreset == .hd4K3840x2160 ? .uhd4K : .hd1920
     }
 
     func beginLibraryPlayback(completion: @escaping (Error?) -> Void) {
@@ -329,9 +347,14 @@ extension ViewController {
                 print("Flip camera error: \(error)")
             }
 
+            if !self.writerQueue.sync(execute: { self.isRecording }) {
+                _ = self.setCapturePreset(for: self.captureQuality)
+            }
             self.captureSession.commitConfiguration()
+            let applied: CaptureQuality = self.captureSession.sessionPreset == .hd4K3840x2160 ? .uhd4K : .hd1920
 
             DispatchQueue.main.async {
+                self.captureQuality = applied
                 self.updatePreviewOrientation()
             }
         }
