@@ -1,5 +1,8 @@
 {
   "plugins": {
+    "affaan-m-ecc/ecc": {
+      "enabled": true
+    },
     "graphify": {
       "enabled": true
     }

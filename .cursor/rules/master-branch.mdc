@@ -1,0 +1,12 @@
+---
+description: Do all work for this project on the master branch
+alwaysApply: true
+---
+
+# Work on master
+
+This project is developed on `master`. The checkout is `/Users/vital/Projects/JustCamera`, tracking `JustCamera/master` (`git@github.com:mirroringcontact/tempremove.git`).
+
+- Read, edit, commit, and push on `master` only.
+- Do not create a feature branch, and do not switch this checkout to another branch.
+- If the current directory is a worktree where `master` is already checked out elsewhere, move to `/Users/vital/Projects/JustCamera` before changing files.
