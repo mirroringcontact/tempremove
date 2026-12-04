@@ -2,7 +2,7 @@
 
 iOS camera app (Swift / UIKit). One Xcode project, `JustCamera.xcodeproj`, developed on `master` only. Do not create a feature branch. After each finished change, commit on `master` and push to `JustCamera/master`. Do not force-push.
 
-Graphify repo `mirroringcontact/tempremove`. A graph answer is a snapshot: if its `commitSha` differs from `git rev-parse HEAD`, or the tree is dirty, re-read the local symbol before editing. Start a new chat when the thread gets long. History is resent on every turn. Cursor keeps Graphify tool results in that history; hooks cannot strip them after the fact for the CallDynamicTool path. Do not paste Graphify bodies into assistant text. Prefer `query_graph` with `skeleton: true` and budget ≤ 2000, then one `graphify_node` for the symbol you edit.
+Graphify repo `mirroringcontact/tempremove`. A graph answer is a snapshot: if its `commitSha` differs from `git rev-parse HEAD`, or the tree is dirty, re-read the local symbol before editing. Start a new chat when the thread gets long. History is resent on every turn, and Cursor cannot drop a Graphify result after it arrives. Do not call `query_graph`. Do not paste Graphify bodies into assistant text.
 
 ## Invariants
 
@@ -37,7 +37,7 @@ Do not read `VideoLibrary.swift`, `ViewController.swift`, or `VideoEditor.swift`
 
 ## Graphify first
 
-`query_graph` with `skeleton: true` and a small budget. Open a body only through `graphify_node` for the symbol you will edit. Do not repeat the same question.
+`graphify_find` or `graphify_rank_files` names the place. One `graphify_node` with `limit` 5 opens the symbol you will edit. Do not repeat a call. `query_graph` is blocked: it returns many full bodies and they stay in the chat.
 
 The hook blocks source search and edits until this conversation has called Graphify. It always blocks a full read of the three files above. Docs, plists, storyboards, the Xcode project, and git status are exempt.
 
@@ -45,9 +45,9 @@ The hook blocks source search and edits until this conversation has called Graph
 
 | Need | Tool |
 |------|------|
-| How a behavior works | `query_graph` |
+| How a behavior works | `graphify_rank_files`, then one `graphify_node` |
 | Where a type or function is defined | `graphify_find` |
-| Body plus neighbors | `graphify_node` |
+| Body plus a few neighbors | `graphify_node` with `limit` 5 |
 | Who calls a symbol | `graphify_callers` |
 | Directed call path | `graphify_trace` |
 | What a change touches | `graphify_impact` with `include_risk=true` |

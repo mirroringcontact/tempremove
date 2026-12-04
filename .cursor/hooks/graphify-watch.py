@@ -65,8 +65,8 @@ def deny(event, heavy=False):
         )
         agent_message = (
             "Do not read VideoLibrary.swift, ViewController.swift, or VideoEditor.swift. "
-            "They are thousands of lines. Use graphify_node on the one symbol you will edit. "
-            "query_graph must use skeleton=true and a small budget. "
+            "They are thousands of lines. Use graphify_find, then one graphify_node "
+            "with limit 5 on the symbol you will edit. "
             "StrReplace of a known snippet is still allowed."
         )
     else:
@@ -76,9 +76,10 @@ def deny(event, heavy=False):
         )
         agent_message = (
             "Graphify was not queried in this conversation. "
-            "Call the Graphify MCP for repository mirroringcontact/tempremove "
-            "(query_graph with skeleton=true, graphify_find, or graphify_node) "
+            "Call Graphify for repository mirroringcontact/tempremove "
+            "(graphify_find, graphify_rank_files, or one graphify_node with limit 5) "
             "before reading, searching, or editing JustCamera source. Then retry this tool. "
+            "Do not call query_graph. "
             "Docs, plists, storyboards, the Xcode project, and git status do not require it."
         )
     payload = {"permission": "deny", "user_message": user_message}
@@ -267,9 +268,6 @@ def needs_graphify(data):
     return False
 
 
-QUERY_BUDGET_CAP = 2000
-
-
 def graphify_tool_name(data):
     payload = tool_input(data)
     for key in ("toolName", "tool_name", "name"):
@@ -282,31 +280,36 @@ def graphify_tool_name(data):
     return name
 
 
-def shrink_graphify_input(data):
-    """Force cheap query_graph defaults before the call enters history."""
-    if data.get("hook_event_name") != "preToolUse":
-        return None
-    if graphify_tool_name(data) != "query_graph":
-        return None
+def graphify_args(data):
     payload = tool_input(data)
-    if not payload:
-        return None
-    updated = json.loads(json.dumps(payload))
-    args = updated.get("arguments")
-    if not isinstance(args, dict):
-        args = updated
-        nest = False
-    else:
-        nest = True
-    args["skeleton"] = True
-    try:
-        budget = int(args.get("budget") or QUERY_BUDGET_CAP)
-    except (TypeError, ValueError):
-        budget = QUERY_BUDGET_CAP
-    args["budget"] = min(budget, QUERY_BUDGET_CAP)
-    if nest:
-        updated["arguments"] = args
-    return updated
+    args = payload.get("arguments")
+    if isinstance(args, dict):
+        return args
+    return payload if isinstance(payload, dict) else {}
+
+
+def fat_graphify_reason(data):
+    """Why this Graphify call must not run. Its result would stay in history."""
+    tool = graphify_tool_name(data)
+    args = graphify_args(data)
+    if tool == "query_graph":
+        return (
+            "query_graph pastes full function bodies into the chat, and Cursor keeps them on every later turn. "
+            "Use graphify_find or graphify_rank_files. "
+            "Read source with one graphify_node, limit 5, for the symbol you will edit."
+        )
+    if tool == "graphify_node":
+        raw_limit = args.get("limit", 12)
+        try:
+            limit = int(raw_limit)
+        except (TypeError, ValueError):
+            limit = 12
+        if limit > 5:
+            return (
+                "graphify_node limit must be 5 or less so neighbor lists stay small. "
+                "Retry the same symbol with limit 5."
+            )
+    return None
 
 
 def main():
@@ -319,12 +322,16 @@ def main():
         return
 
     if is_graphify_call(data):
+        reason = fat_graphify_reason(data)
+        if reason and event in {"preToolUse", "beforeMCPExecution"}:
+            emit({
+                "permission": "deny",
+                "user_message": "Толстый запрос Graphify остановлен, чтобы он не осел в истории чата.",
+                "agent_message": reason,
+            })
+            return
         mark(data)
-        shrunk = shrink_graphify_input(data)
-        if shrunk is not None:
-            emit({"permission": "allow", "updated_input": shrunk})
-        else:
-            allow()
+        allow()
         return
 
     if event in {"preToolUse", "beforeReadFile", "beforeShellExecution"} and blocks_heavy(data):
