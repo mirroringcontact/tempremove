@@ -1,13 +1,13 @@
 ---
-description: Commit and push every finished change on master
+description: Never commit, merge, or push unless the user asks in this message
 alwaysApply: true
 ---
 
-# Commit and push
+# Do not land changes automatically
 
-After each finished change in this project, commit on `master` and push to `JustCamera/master`.
+Do not commit, merge, or push unless the user asks for that action in the current message.
 
-- One commit per change. The message says why.
-- Push that commit. Do not force-push.
+- A finished edit stays in the working tree.
+- Do not merge branches, and do not push to `JustCamera/master` on your own.
+- When the user does ask, commit on `master` only. Do not force-push.
 - Do not commit secrets, lock codes, or files the user did not want included.
-- Leave unrelated dirty files out of the commit.
