@@ -5,6 +5,8 @@ final class LibraryPasswordController: UIViewController {
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     var onSubmit: ((LibraryUser) -> Void)?
     var onCancel: (() -> Void)?
+    /// App entry has no way around the code. The library prompt can still be closed.
+    var allowsCancel = true
     private var entry = ""
     private var didFinish = false
     private var isRejecting = false
@@ -29,6 +31,7 @@ final class LibraryPasswordController: UIViewController {
             self?.finish(user: nil)
         })
         close.accessibilityLabel = "Закрыть"
+        close.isHidden = !allowsCancel
         close.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(close)
 

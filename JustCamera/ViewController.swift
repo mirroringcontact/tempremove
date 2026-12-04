@@ -41,7 +41,10 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     private var tvRotationObservation: NSKeyValueObservation?
     private var displayRegistration: UISceneAccessoryRegistration?
     private var libraryController: VideoLibraryViewController?
-    private var isAuthenticatingLibrary = false
+    private var isAppLocked = true
+    private var backgroundedAt: Date?
+    private weak var appLockController: LibraryPasswordController?
+    private let lockAfterBackground: TimeInterval = 5
     private var overlays: [UIViewController] = []
     private var closingOverlays: Set<ObjectIdentifier> = []
     private var videoController: AVPlayerViewController?
@@ -86,6 +89,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        (UIApplication.shared.delegate as? AppDelegate)?.cameraController = self
         let libraryHold = UILongPressGestureRecognizer(target: self, action: #selector(openLibraryClicked(_:)))
         libraryHold.minimumPressDuration = 1
         libraryHold.delegate = self
@@ -132,6 +136,38 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         becomeFirstResponder()
         endLibraryPlayback()
         resumeCaptureSession()
+        presentAppLockIfNeeded()
+    }
+
+    func noteEnteredBackground() {
+        backgroundedAt = Date()
+    }
+
+    func noteReturnedToForeground() {
+        guard let backgroundedAt else { return }
+        let elapsed = Date().timeIntervalSince(backgroundedAt)
+        self.backgroundedAt = nil
+        guard elapsed > lockAfterBackground else { return }
+        isAppLocked = true
+        presentAppLockIfNeeded()
+    }
+
+    func noteBecameActive() {
+        presentAppLockIfNeeded()
+    }
+
+    private func presentAppLockIfNeeded() {
+        guard isAppLocked, appLockController == nil, view.window != nil else { return }
+        videoController?.player?.pause()
+        let password = LibraryPasswordController()
+        password.allowsCancel = false
+        password.onSubmit = { [weak self] user in
+            VideoLibrary.signIn(user)
+            self?.isAppLocked = false
+            self?.appLockController = nil
+        }
+        appLockController = password
+        showOverlay(password)
     }
 
     override var canBecomeFirstResponder: Bool {
@@ -157,26 +193,10 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc private func openLibraryClicked(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, libraryController == nil, !isAuthenticatingLibrary,
+        guard gesture.state == .began, libraryController == nil, !isAppLocked,
               !isLibraryTransitioning, overlays.isEmpty,
               view.window != nil else { return }
-        isAuthenticatingLibrary = true
-        showLibraryPassword()
-    }
-
-    private func showLibraryPassword() {
-        guard libraryController == nil, overlays.isEmpty else {
-            isAuthenticatingLibrary = false
-            return
-        }
-        let password = LibraryPasswordController()
-        password.onCancel = { [weak self] in self?.isAuthenticatingLibrary = false }
-        password.onSubmit = { [weak self] user in
-            VideoLibrary.signIn(user)
-            self?.isAuthenticatingLibrary = false
-            self?.presentLibrary()
-        }
-        showOverlay(password)
+        presentLibrary()
     }
 
     private func presentLibrary() {
