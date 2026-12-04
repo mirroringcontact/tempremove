@@ -2,15 +2,7 @@
 
 iOS camera app (Swift / UIKit). One Xcode project, `JustCamera.xcodeproj`, developed on `master` only. Do not create a feature branch.
 
-The graph below is from Graphify on `mirroringcontact/tempremove` at `b2a8c15` (612 symbols, 1554 edges). That commit matched `HEAD` when this file was written. Graph answers are a snapshot: if `commitSha` from a tool differs from `git rev-parse HEAD`, or the working tree is dirty, re-read the local file before editing.
-
-## What the app does
-
-`ViewController` owns an `AVCaptureSession` with video and audio data outputs. Recording is toggled by `recordClicked` and by the remote control: `toggleRecording` → `startRecording` / `stopRecording`. `startRecording` asks `VideoLibrary.recordingURL()` for a UUID `.mp4` under `RecordingStaging`, then `captureOutput` feeds samples to an `AVAssetWriter`. A finished file is moved into the signed-in account folder.
-
-The library stores both movies and images (`SavedMedia`). Stills also arrive from Photos import and from the photo editor. There is no separate photo-output pipeline in the capture session.
-
-An external display is a second scene. `CameraDisplayDelegate` builds a `CameraDisplayView` and calls `connectTVPreview`. Live frames go to `AVSampleBufferDisplayLayer`. Library photos and videos replace that layer and are staged in the largest centered 16:9 rect, independent of the TV's aspect.
+Graphify repo `mirroringcontact/tempremove`. A graph answer is a snapshot: if its `commitSha` differs from `git rev-parse HEAD`, or the tree is dirty, re-read the local symbol before editing. Start a new chat when the thread gets long. History is resent on every turn.
 
 ## Invariants
 
@@ -41,27 +33,13 @@ An external display is a second scene. `CameraDisplayDelegate` builds a `CameraD
 | `JustCamera/ButtonHaptics.swift` | Button haptics |
 | `JustCamera/LayoutDiagnostics.swift` | Frame logging for phone and TV layout |
 
-`VideoLibrary.swift` and `ViewController.swift` are the large files. Do not read them whole.
-
-## Flows
-
-**Record.** `recordClicked` or `remoteControlReceived` → `toggleRecording`. Start creates the staging URL on `writerQueue` and sets `isRecording`. Stop finishes the writer and `VideoLibrary.save` moves the file into `libraryDirectory()`, then posts `didChange`. Failure surfaces through `presentRecordingError`. Session interruptions are `captureSessionInterrupted`, `captureSessionFailed`, and `resumeCaptureSession`.
-
-**Unlock.** `LibraryPasswordController.onSubmit` receives a `LibraryUser`. The app lock calls `VideoLibrary.signIn` and `showCameraAfterUnlock`. Opening the library later reads only the signed-in folder.
-
-**Library.** `videos()` lists image and movie files, newest first. Playback is `presentPhoto` / `presentVideo`. Closing playback returns the camera via `endLibraryPlayback` and `cameraCloseVideoForPaging`.
-
-**Edit.** Library `editContent` opens the editor. `saveEditedPhoto` writes JPEG at quality 0.92 and either replaces the original (keeping its dates, dropping the thumbnail cache) or moves a new file into the library. `saveEditedVideo(source:start:end:crop:muted:)` does the same for a trimmed clip. Both post `didChange`.
-
-**Import and Hidden.** `importMedia` presents `DeviceMediaPickerController`. `loadAlbums` lists `Все фото`, smart albums, and user albums. `.smartAlbumAllHidden` is included even when empty; other smart albums are skipped when empty. Import copies into the signed-in account. `exportToHiddenPhotos` sends a library item back to Hidden Photos. `setPortraitAllowed` wraps the Face ID rotation for that album.
-
-**TV.** Phone `SceneDelegate.scene(_:willConnectTo:)` calls `VideoLibrary.prepareStorage()` and locks landscape right. The external scene's `CameraDisplayDelegate` connects the surface; `sceneDidDisconnect` calls `disconnectTVPreview`. Library zoom publishes a normalized viewport (`publishViewport`, `updateLibraryVideoViewport`, `setPhotoViewport` / `setVideoViewport`).
+Do not read `VideoLibrary.swift`, `ViewController.swift`, or `VideoEditor.swift`. The hook blocks those reads. Ask Graphify for one symbol.
 
 ## Graphify first
 
-Use the Graphify MCP before grep or bulk reads for symbols, callers, dependencies, impact, and tests.
+`query_graph` with `skeleton: true` and a small budget. Open a body only through `graphify_node` for the symbol you will edit. Do not repeat the same question.
 
-`.cursor/hooks/graphify-watch.py` stops the tool and shows the user a message when this conversation reads, searches, or edits `JustCamera` source before a Graphify call. Docs, plists, storyboards, the Xcode project, and git status are exempt. One Graphify call (`query_graph`, `graphify_find`, `graphify_node`, or the other graph tools) lifts the stop for the rest of the conversation.
+The hook blocks source search and edits until this conversation has called Graphify. It always blocks a full read of the three files above. Docs, plists, storyboards, the Xcode project, and git status are exempt.
 
 **Repository:** `mirroringcontact/tempremove` (this is `repository_id`; the UUID `6a3e3501-be62-4336-8852-b6e2202b3cc3` is the same repo). The server namespace depends on the chat. Discover it; do not hardcode one.
 

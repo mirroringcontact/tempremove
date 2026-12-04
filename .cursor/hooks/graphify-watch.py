@@ -32,6 +32,14 @@ GRAPHIFY_TOOLS = {
 
 SOURCE_SUFFIXES = {".swift", ".m", ".h", ".mm"}
 
+# Full reads of these files are what blew the token bill. graphify_node
+# returns one symbol; beforeReadFile would ship the whole file.
+HEAVY_FILES = {
+    "videolibrary.swift",
+    "viewcontroller.swift",
+    "videoeditor.swift",
+}
+
 EXEMPT_NAMES = {
     "agents.md",
     "readme.md",
@@ -49,22 +57,33 @@ def allow():
     emit({"permission": "allow"})
 
 
-def deny(event):
-    payload = {
-        "permission": "deny",
-        "user_message": (
+def deny(event, heavy=False):
+    if heavy:
+        user_message = (
+            "Чтение VideoLibrary.swift, ViewController.swift или VideoEditor.swift целиком остановлено. "
+            "Это тысячи строк в контекст. Нужен graphify_node по одному символу."
+        )
+        agent_message = (
+            "Do not read VideoLibrary.swift, ViewController.swift, or VideoEditor.swift. "
+            "They are thousands of lines. Use graphify_node on the one symbol you will edit. "
+            "query_graph must use skeleton=true and a small budget. "
+            "StrReplace of a known snippet is still allowed."
+        )
+    else:
+        user_message = (
             "Агент полез в исходники, не спросив Graphify. "
             "Инструмент остановлен, пока в этом чате не будет вызова Graphify."
-        ),
-    }
-    if event != "beforeReadFile":
-        payload["agent_message"] = (
+        )
+        agent_message = (
             "Graphify was not queried in this conversation. "
             "Call the Graphify MCP for repository mirroringcontact/tempremove "
-            "(query_graph, graphify_find, or graphify_node) before reading, "
-            "searching, or editing JustCamera source. Then retry this tool. "
+            "(query_graph with skeleton=true, graphify_find, or graphify_node) "
+            "before reading, searching, or editing JustCamera source. Then retry this tool. "
             "Docs, plists, storyboards, the Xcode project, and git status do not require it."
         )
+    payload = {"permission": "deny", "user_message": user_message}
+    if event != "beforeReadFile":
+        payload["agent_message"] = agent_message
     emit(payload)
 
 
@@ -169,12 +188,38 @@ def is_source(path):
     return any(text.endswith(suffix) for suffix in SOURCE_SUFFIXES)
 
 
+def is_heavy(path):
+    return norm(path).rsplit("/", 1)[-1] in HEAVY_FILES
+
+
+def command_dumps_heavy(command):
+    text = norm(command)
+    return any(name in text for name in HEAVY_FILES)
+
+
 def shell_needs_graphify(command):
     text = command or ""
     if re.search(r"\b(rg|grep|find|fd)\b", text):
         return True
     if re.search(r"\.swift\b", text) and re.search(r"\b(cat|head|tail|sed|less|bat|open)\b", text):
         return True
+    return False
+
+
+def blocks_heavy(data):
+    """True when the tool would pull a whole large file into the transcript."""
+    event = data.get("hook_event_name")
+    if event == "beforeReadFile":
+        return is_heavy(data.get("file_path"))
+    if event == "beforeShellExecution":
+        return command_dumps_heavy(data.get("command"))
+    name = str(data.get("tool_name") or "")
+    payload = tool_input(data)
+    if name == "Shell":
+        return command_dumps_heavy(payload.get("command"))
+    if name == "Read":
+        path = payload.get("path") or payload.get("file_path") or ""
+        return is_heavy(path)
     return False
 
 
@@ -230,6 +275,10 @@ def main():
     if is_graphify_call(data):
         mark(data)
         allow()
+        return
+
+    if event in {"preToolUse", "beforeReadFile", "beforeShellExecution"} and blocks_heavy(data):
+        deny(event, heavy=True)
         return
 
     if event in {"preToolUse", "beforeReadFile", "beforeShellExecution"} and needs_graphify(data):
