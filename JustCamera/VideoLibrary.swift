@@ -149,8 +149,8 @@ enum VideoLibrary {
             return SavedMedia(url: url, date: added, byteCount: Int64(values?.fileSize ?? 0))
         }
         .sorted {
-            if $0.date != $1.date { return $0.date < $1.date }
-            return $0.url.lastPathComponent < $1.url.lastPathComponent
+            if $0.date != $1.date { return $0.date > $1.date }
+            return $0.url.lastPathComponent > $1.url.lastPathComponent
         }
     }
 
@@ -447,7 +447,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     private var lastGridWidth: CGFloat = 0
     private var videos: [SavedMedia] = []
     private var libraryByteCount: Int64 = 0
-    private var stickToLatest = true
     private var actionStatus: String?
     private var loadingTask: Task<Void, Never>?
     private var isApplyingItems = false
@@ -626,6 +625,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         let oldTop = collectionView.contentInset.top
+        let wasAtTop = abs(collectionView.contentOffset.y + oldTop) < 1
         let top = header.frame.maxY + 8
         let chrome = footer.isHidden ? importButton.frame.minY : footer.frame.minY
         let bottom = view.bounds.height - chrome + 12
@@ -633,8 +633,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         if collectionView.contentInset != insets {
             let delta = insets.top - oldTop
             collectionView.contentInset = insets
-            if stickToLatest {
-                collectionView.contentOffset.y = latestOffset()
+            if wasAtTop {
+                collectionView.contentOffset.y = -top
             } else if delta != 0 {
                 collectionView.contentOffset.y += delta
             }
@@ -648,12 +648,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         if lastGridWidth != collectionView.bounds.width {
             lastGridWidth = collectionView.bounds.width
             collectionView.collectionViewLayout.invalidateLayout()
-        }
-        if stickToLatest {
-            let y = latestOffset()
-            if abs(collectionView.contentOffset.y - y) > 0.5 {
-                collectionView.contentOffset.y = y
-            }
         }
         topShade.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: top + 16)
         CATransaction.begin()
@@ -669,27 +663,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         updateHeaderShade()
-        guard scrollView.isDragging || scrollView.isDecelerating else { return }
-        stickToLatest = distanceFromLatest() < 48
-    }
-
-    private func latestOffset() -> CGFloat {
-        let inset = collectionView.adjustedContentInset
-        let y = collectionView.contentSize.height - collectionView.bounds.height + inset.bottom
-        return max(-inset.top, y)
-    }
-
-    private func distanceFromLatest() -> CGFloat {
-        latestOffset() - collectionView.contentOffset.y
-    }
-
-    private func pinToLatestIfNeeded() {
-        guard stickToLatest else { return }
-        collectionView.layoutIfNeeded()
-        let y = latestOffset()
-        if abs(collectionView.contentOffset.y - y) > 0.5 {
-            collectionView.contentOffset.y = y
-        }
     }
 
     private func updateHeaderShade() {
@@ -750,14 +723,12 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             isApplyingItems = false
             restoreSelection()
             updateSelectionControls()
-            pinToLatestIfNeeded()
             if let items = pendingItems {
                 pendingItems = nil
                 applyItems(items)
             }
         }
         collectionView.layoutIfNeeded()
-        pinToLatestIfNeeded()
         updateSelectionControls()
     }
 
