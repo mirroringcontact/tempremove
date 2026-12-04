@@ -2,7 +2,7 @@
 
 iOS camera app (Swift / UIKit). One Xcode project, `JustCamera.xcodeproj`, developed on `master` only. Do not create a feature branch. After each finished change, commit on `master` and push to `JustCamera/master`. Do not force-push.
 
-Graphify repo `mirroringcontact/tempremove`. A graph answer is a snapshot: if its `commitSha` differs from `git rev-parse HEAD`, or the tree is dirty, re-read the local symbol before editing. Start a new chat when the thread gets long. History is resent on every turn.
+Graphify repo `mirroringcontact/tempremove`. A graph answer is a snapshot: if its `commitSha` differs from `git rev-parse HEAD`, or the tree is dirty, re-read the local symbol before editing. Start a new chat when the thread gets long. History is resent on every turn. Cursor keeps Graphify tool results in that history; hooks cannot strip them after the fact for the CallDynamicTool path. Do not paste Graphify bodies into assistant text. Prefer `query_graph` with `skeleton: true` and budget ≤ 2000, then one `graphify_node` for the symbol you edit.
 
 ## Invariants
 

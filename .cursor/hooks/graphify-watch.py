@@ -267,6 +267,48 @@ def needs_graphify(data):
     return False
 
 
+QUERY_BUDGET_CAP = 2000
+
+
+def graphify_tool_name(data):
+    payload = tool_input(data)
+    for key in ("toolName", "tool_name", "name"):
+        value = payload.get(key)
+        if value:
+            return str(value)
+    name = str(data.get("tool_name") or "")
+    if name.startswith("MCP:"):
+        return name.split(":", 1)[1]
+    return name
+
+
+def shrink_graphify_input(data):
+    """Force cheap query_graph defaults before the call enters history."""
+    if data.get("hook_event_name") != "preToolUse":
+        return None
+    if graphify_tool_name(data) != "query_graph":
+        return None
+    payload = tool_input(data)
+    if not payload:
+        return None
+    updated = json.loads(json.dumps(payload))
+    args = updated.get("arguments")
+    if not isinstance(args, dict):
+        args = updated
+        nest = False
+    else:
+        nest = True
+    args["skeleton"] = True
+    try:
+        budget = int(args.get("budget") or QUERY_BUDGET_CAP)
+    except (TypeError, ValueError):
+        budget = QUERY_BUDGET_CAP
+    args["budget"] = min(budget, QUERY_BUDGET_CAP)
+    if nest:
+        updated["arguments"] = args
+    return updated
+
+
 def main():
     data = load()
     event = data.get("hook_event_name")
@@ -278,7 +320,11 @@ def main():
 
     if is_graphify_call(data):
         mark(data)
-        allow()
+        shrunk = shrink_graphify_input(data)
+        if shrunk is not None:
+            emit({"permission": "allow", "updated_input": shrunk})
+        else:
+            allow()
         return
 
     if event in {"preToolUse", "beforeReadFile", "beforeShellExecution"} and blocks_heavy(data):

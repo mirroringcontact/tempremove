@@ -10,9 +10,10 @@ Before searching this repo or editing it, query Graphify. Do not start with a br
 The server namespace is `plugin-graphify-graphify`. If it is missing or needs auth, call `mcp_auth` with empty arguments, then list its tools and continue. If auth fails, say so and only then read the code directly.
 
 - This project is the indexed repo `mirroringcontact/tempremove`. Take the repository id from `list_repositories`. Do not invent one.
-- Questions about behavior: `query_graph`.
+- Questions about behavior: `query_graph` with `skeleton: true` and budget ≤ 2000.
 - A change that can affect other call sites: `graphify_impact` or `graphify_callers` before editing.
-- Locating a symbol: `graphify_find`, `graphify_node`, or `graphify_file_neighbors`.
+- Locating a symbol: `graphify_find`, then one `graphify_node` for the symbol you edit.
+- Do not paste Graphify tool output into assistant messages. Cursor resends it every turn and cannot drop it from history on the CallDynamicTool path.
 - Do not call `set_workspace`.
 
 The graph tracks pushed commits. If `commitSha` is not the current HEAD, or the work is uncommitted, re-read those local files and treat them as the truth.
