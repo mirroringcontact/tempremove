@@ -1607,7 +1607,21 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 }
 
 private final class VideoCell: UICollectionViewCell {
+    private final class Scrim: UIView {
+        override class var layerClass: AnyClass { CAGradientLayer.self }
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            let gradient = layer as! CAGradientLayer
+            gradient.colors = [UIColor.clear.cgColor, UIColor.black.withAlphaComponent(0.72).cgColor]
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+    }
+
     private let thumbnail = UIImageView()
+    private let scrim = Scrim()
     private let caption = UILabel()
     private let checkmark = UIImageView()
     private var showsSelection = false
@@ -1639,10 +1653,12 @@ private final class VideoCell: UICollectionViewCell {
         caption.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         caption.textColor = .white
         caption.textAlignment = .right
-        caption.backgroundColor = UIColor.black.withAlphaComponent(0.5)
         thumbnail.translatesAutoresizingMaskIntoConstraints = false
+        scrim.translatesAutoresizingMaskIntoConstraints = false
+        scrim.isHidden = true
         caption.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(thumbnail)
+        contentView.addSubview(scrim)
         contentView.addSubview(caption)
         checkmark.translatesAutoresizingMaskIntoConstraints = false
         checkmark.contentMode = .scaleAspectFit
@@ -1657,9 +1673,13 @@ private final class VideoCell: UICollectionViewCell {
             thumbnail.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             thumbnail.topAnchor.constraint(equalTo: contentView.topAnchor),
             thumbnail.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            caption.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            caption.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            caption.bottomAnchor.constraint(equalTo: contentView.bottomAnchor)
+            scrim.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            scrim.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            scrim.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            scrim.heightAnchor.constraint(equalTo: contentView.heightAnchor, multiplier: 0.42),
+            caption.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 6),
+            caption.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -6),
+            caption.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4)
         ])
         isAccessibilityElement = true
         accessibilityTraits = .button
@@ -1673,11 +1693,13 @@ private final class VideoCell: UICollectionViewCell {
         generator?.cancelAllCGImageGeneration()
         thumbnail.image = nil
         caption.text = nil
+        scrim.isHidden = true
         mediaURL = nil
         setSelectionMode(false)
     }
 
     func configure(_ video: SavedMedia, previewDimension: CGFloat) {
+        scrim.isHidden = !video.isVideo
         let date = video.date.formatted(.dateTime.day().month().year())
         if mediaURL != video.url {
             task?.cancel()
