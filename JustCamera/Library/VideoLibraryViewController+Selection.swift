@@ -38,6 +38,27 @@ extension VideoLibraryViewController {
             && collectionView.indexPathForItem(at: selectionPan.location(in: collectionView)) != nil
     }
 
+    /// Long press on a cell: turns selection mode on and selects the cell, or toggles it
+    /// when selection mode is already on. Never opens the viewer.
+    @objc func longPressCell(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, !isPerformingAction,
+              let indexPath = collectionView.indexPathForItem(at: gesture.location(in: collectionView)),
+              videos.indices.contains(indexPath.item) else { return }
+        ButtonHaptics.shared.play()
+        if !model.isSelecting {
+            toggleSelection()
+        }
+        let url = videos[indexPath.item].url
+        if model.selection.contains(url) {
+            model.deselect(url)
+            collectionView.deselectItem(at: indexPath, animated: false)
+        } else {
+            model.select(url)
+            collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
+        }
+        updateSelectionControls()
+    }
+
     @objc func dragSelection(_ gesture: UIPanGestureRecognizer) {
         switch gesture.state {
         case .began:

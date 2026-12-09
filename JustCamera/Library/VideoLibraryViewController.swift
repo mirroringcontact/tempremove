@@ -69,6 +69,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     var dragSelectsVideos = true
     var autoScrollTimer: Timer?
     lazy var selectionPan = UIPanGestureRecognizer(target: self, action: #selector(dragSelection(_:)))
+    lazy var selectionLongPress = UILongPressGestureRecognizer(target: self, action: #selector(longPressCell(_:)))
 
     init(profile: ProfileID, media: MediaStore, display: ExternalDisplayService, edits: EditService) {
         self.profile = profile
@@ -110,6 +111,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         selectionPan.delegate = self
         collectionView.addGestureRecognizer(selectionPan)
         collectionView.panGestureRecognizer.require(toFail: selectionPan)
+        selectionLongPress.minimumPressDuration = 0.45
+        collectionView.addGestureRecognizer(selectionLongPress)
         updateSelectionControls()
         collectionView.backgroundColor = .black
         collectionView.register(VideoCell.self, forCellWithReuseIdentifier: "Video")
