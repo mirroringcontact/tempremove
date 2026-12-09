@@ -18,6 +18,11 @@ final class AppCoordinator {
 
     private var curtain: UIView?
     private var accessObservation: AccessObservation?
+    /// The profile that was signed in most recently.
+    private var lastProfile: ProfileID?
+    /// The profile whose screens stay open under the lock screen, captured when the lock screen
+    /// goes up. Unlocking as it keeps them; unlocking as the other profile closes them.
+    private var profileUnderLock: ProfileID?
 
     var access: AccessSession { environment.access }
     var display: ExternalDisplayService { environment.display }
@@ -29,6 +34,7 @@ final class AppCoordinator {
         self.environment = environment
         self.host = host
         route = environment.access.isLocked ? .locked : .camera
+        lastProfile = environment.access.currentProfile
         accessObservation = environment.access.observe { [weak self] state in
             self?.accessChanged(state)
         }
@@ -91,23 +97,28 @@ final class AppCoordinator {
     // MARK: Lock
 
     private func accessChanged(_ state: AccessSession.State) {
-        guard state == .locked, route != .locked else { return }
-        lockNow()
+        switch state {
+        case .unlocked(let profile):
+            lastProfile = profile
+        case .locked:
+            presentLockIfNeeded()
+        }
     }
 
-    private func lockNow() {
-        tearDownForLock()
-        apply(.lock)
-        presentLockIfNeeded()
-    }
-
+    /// Shows the lock screen over whatever is open. The library, viewers and editors stay
+    /// where they are under it; `didUnlock` decides whether they may come back.
     func presentLockIfNeeded() {
         guard access.isLocked else { return }
-        if route != .locked {
-            lockNow()
-            return
-        }
         guard lockController == nil, let host, host.view.window != nil else { return }
+        if route == .camera {
+            apply(.lock)
+        }
+        if route.showsLibraryContent {
+            profileUnderLock = lastProfile
+            // Share sheets, pickers and alerts presented modally would sit above the lock screen.
+            libraryController?.presentedViewController?.dismiss(animated: false)
+            for controller in overlays { controller.presentedViewController?.dismiss(animated: false) }
+        }
         let password = LibraryPasswordController(access: access)
         password.allowsCancel = false
         password.onSubmit = { [weak self] _ in self?.didUnlock() }
@@ -117,6 +128,18 @@ final class AppCoordinator {
 
     private func didUnlock() {
         lockController = nil
+        let keepsScreens = route.showsLibraryContent && profileUnderLock != nil
+            && profileUnderLock == access.currentProfile
+        profileUnderLock = nil
+        if keepsScreens {
+            host?.refreshInterfaceOrientation()
+            return
+        }
+        if route.showsLibraryContent {
+            // Another profile signed in: nothing of the previous one may stay open.
+            tearDownForLock()
+            apply(.lock)
+        }
         apply(.unlocked)
         host?.endLibraryPlayback()
         host?.resumeCaptureSession()
@@ -125,8 +148,8 @@ final class AppCoordinator {
     }
 
     /// Closes the library, viewers, editors and alerts at once and cancels their
-    /// background work, so nothing of the library stays on screen or keeps running
-    /// behind the lock. The lock screen itself, if already up, stays.
+    /// background work. Used when another profile signs in, so nothing of the previous
+    /// profile stays on screen or keeps running. The lock screen itself, if up, stays.
     func tearDownForLock() {
         let covering = overlays.filter { $0 !== lockController }
         for controller in covering.reversed() {
