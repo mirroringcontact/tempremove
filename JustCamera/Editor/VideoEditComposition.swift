@@ -1,7 +1,7 @@
 import AVFoundation
 import CoreGraphics
 
-/// Builds the composition for a trimmed, cropped, optionally muted copy of a video.
+/// Builds the composition for a trimmed, rotated, cropped, optionally muted copy of a video.
 enum VideoEditComposition {
     static func make(source: URL, edit: EditService.VideoEdit) async throws
         -> (AVMutableComposition, AVMutableVideoComposition) {
@@ -27,13 +27,19 @@ enum VideoEditComposition {
         let naturalSize = try await sourceVideo.load(.naturalSize)
         let preferred = try await sourceVideo.load(.preferredTransform)
         let displayRect = CGRect(origin: .zero, size: naturalSize).applying(preferred)
-        let displaySize = CGSize(width: abs(displayRect.width), height: abs(displayRect.height))
+        var displaySize = CGSize(width: abs(displayRect.width), height: abs(displayRect.height))
         guard displaySize.width > 1, displaySize.height > 1 else { throw CocoaError(.fileReadUnknown) }
         func even(_ value: CGFloat) -> CGFloat { CGFloat(max(2, Int(value.rounded()) & ~1)) }
 
-        var renderSize = CGSize(width: even(displaySize.width), height: even(displaySize.height))
         var transform = preferred.concatenating(CGAffineTransform(translationX: -displayRect.minX,
                                                                   y: -displayRect.minY))
+        // One counter-clockwise quarter turn of a w×h frame (y down): (x, y) → (y, w − x).
+        for _ in 0..<((edit.quarterTurns % 4 + 4) % 4) {
+            transform = transform.concatenating(CGAffineTransform(a: 0, b: -1, c: 1, d: 0,
+                                                                  tx: 0, ty: displaySize.width))
+            displaySize = CGSize(width: displaySize.height, height: displaySize.width)
+        }
+        var renderSize = CGSize(width: even(displaySize.width), height: even(displaySize.height))
         if let crop = edit.crop {
             let pixels = CGRect(x: crop.minX * displaySize.width, y: crop.minY * displaySize.height,
                                 width: crop.width * displaySize.width, height: crop.height * displaySize.height)

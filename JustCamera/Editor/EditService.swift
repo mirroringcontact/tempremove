@@ -14,9 +14,11 @@ final class EditService: Sendable {
     struct VideoEdit: Equatable, Sendable {
         var start: Double
         var end: Double
-        /// Normalized to the upright frame; nil keeps the whole frame.
+        /// Normalized to the upright frame after `quarterTurns`; nil keeps the whole frame.
         var crop: CGRect?
         var muted: Bool
+        /// Counter-clockwise quarter turns applied to the upright frame before cropping (0...3).
+        var quarterTurns = 0
     }
 
     // MARK: Photo

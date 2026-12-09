@@ -20,6 +20,13 @@ final class VideoEditorViewController: UIViewController {
     private var trimStart: Double = 0
     private var trimEnd: Double = 0
     private var displaySize: CGSize = .zero
+    /// Counter-clockwise quarter turns chosen in the «Кадр» tool (0...3).
+    private var quarterTurns = 0
+    private let rotateButton = UIButton()
+    /// The frame as shown and saved: `displaySize` after `quarterTurns`.
+    private var orientedSize: CGSize {
+        quarterTurns % 2 == 0 ? displaySize : CGSize(width: displaySize.height, height: displaySize.width)
+    }
     private var mode: Mode = .trim
     private var isExporting = false
     private var exportTask: Task<Void, Never>?
@@ -67,11 +74,24 @@ final class VideoEditorViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        playerLayer.frame = preview.bounds
+        layoutPlayerLayer()
         cropOverlay.frame = preview.bounds
         if displaySize.width > 1, displaySize.height > 1 {
-            cropOverlay.videoRect = Self.aspectFitRect(displaySize, in: preview.bounds)
+            cropOverlay.videoRect = Self.aspectFitRect(orientedSize, in: preview.bounds)
         }
+    }
+
+    /// Fills the preview with the player turned by `quarterTurns`; odd turns swap the layer's sides.
+    private func layoutPlayerLayer() {
+        let bounds = preview.bounds
+        let size = quarterTurns % 2 == 0 ? bounds.size : CGSize(width: bounds.height, height: bounds.width)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        playerLayer.setAffineTransform(.identity)
+        playerLayer.bounds = CGRect(origin: .zero, size: size)
+        playerLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        playerLayer.setAffineTransform(CGAffineTransform(rotationAngle: -CGFloat(quarterTurns) * .pi / 2))
+        CATransaction.commit()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -204,9 +224,21 @@ final class VideoEditorViewController: UIViewController {
         cropHint.font = .preferredFont(forTextStyle: .caption1)
         cropHint.textColor = .secondaryLabel
         cropHint.textAlignment = .center
+        var rotateConfiguration = UIButton.Configuration.plain()
+        rotateConfiguration.image = UIImage(systemName: "rotate.left")
+        rotateConfiguration.baseForegroundColor = .white
+        rotateButton.configuration = rotateConfiguration
+        rotateButton.accessibilityLabel = "Повернуть на 90°"
+        rotateButton.addAction(UIAction { [weak self] _ in self?.rotateByQuarter() }, for: .touchUpInside)
+        rotateButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        rotateButton.setContentHuggingPriority(.required, for: .horizontal)
+        let cropRow = UIStackView(arrangedSubviews: [rotateButton, aspectControl])
+        cropRow.axis = .horizontal
+        cropRow.alignment = .center
+        cropRow.spacing = 8
         cropContainer.axis = .vertical
         cropContainer.spacing = 8
-        cropContainer.addArrangedSubview(aspectControl)
+        cropContainer.addArrangedSubview(cropRow)
         cropContainer.addArrangedSubview(cropHint)
 
         soundSwitch.isOn = true
@@ -360,7 +392,7 @@ final class VideoEditorViewController: UIViewController {
             DispatchQueue.main.async {
                 guard let self, item.presentationSize.width > 1, item.presentationSize.height > 1 else { return }
                 self.displaySize = item.presentationSize
-                self.cropOverlay.aspectRatio = self.displaySize.width / self.displaySize.height
+                self.cropOverlay.aspectRatio = self.orientedSize.width / self.orientedSize.height
                 self.view.setNeedsLayout()
             }
         }
@@ -470,7 +502,7 @@ final class VideoEditorViewController: UIViewController {
     @objc private func aspectChanged() {
         ButtonHaptics.shared.play()
         let ratios: [CGFloat] = [
-            displaySize.height > 0 ? displaySize.width / displaySize.height : 1,
+            orientedSize.height > 0 ? orientedSize.width / orientedSize.height : 1,
             16.0 / 9.0, 9.0 / 16.0, 1, 4.0 / 3.0, 3.0 / 4.0
         ]
         let index = aspectControl.selectedSegmentIndex
@@ -481,6 +513,18 @@ final class VideoEditorViewController: UIViewController {
         } else {
             cropOverlay.setAspectRatioKeepingCenter(ratios[index])
         }
+    }
+
+    /// Turns the frame 90° counter-clockwise. The crop goes back to the whole (turned) frame.
+    private func rotateByQuarter() {
+        guard displaySize.width > 1, displaySize.height > 1 else { return }
+        ButtonHaptics.shared.play()
+        quarterTurns = (quarterTurns + 1) % 4
+        aspectControl.selectedSegmentIndex = 0
+        cropOverlay.aspectRatio = orientedSize.width / orientedSize.height
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        cropOverlay.setNormalizedCrop(CGRect(x: 0, y: 0, width: 1, height: 1))
     }
 
     @objc private func soundChanged() {
@@ -535,7 +579,8 @@ final class VideoEditorViewController: UIViewController {
         let url = sourceURL
         let profile = profile
         let edits = edits
-        let edit = EditService.VideoEdit(start: start, end: end, crop: fullCrop ? nil : crop, muted: muted)
+        let edit = EditService.VideoEdit(start: start, end: end, crop: fullCrop ? nil : crop, muted: muted,
+                                         quarterTurns: quarterTurns)
         exportTask = Task { [weak self] in
             do {
                 guard let profile else { throw CocoaError(.fileReadUnknown) }
