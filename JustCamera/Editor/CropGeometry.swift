@@ -1,0 +1,102 @@
+import CoreGraphics
+
+/// Pure crop math used by `CropOverlayView`. `crop` values are normalized (0...1)
+/// to the media rect; view-space values are in the overlay's coordinates.
+enum CropGeometry {
+    static let minimumNormalizedSide: CGFloat = 0.05
+    static let minimumViewSide: CGFloat = 50
+
+    /// Clamps a normalized crop the way `setNormalizedCrop` always did.
+    static func sanitizedNormalized(_ value: CGRect) -> CGRect {
+        CGRect(x: min(1, max(0, value.minX)), y: min(1, max(0, value.minY)),
+               width: min(1, max(minimumNormalizedSide, value.width)),
+               height: min(1, max(minimumNormalizedSide, value.height)))
+    }
+
+    static func viewRect(for crop: CGRect, in media: CGRect) -> CGRect {
+        CGRect(x: media.minX + crop.minX * media.width,
+               y: media.minY + crop.minY * media.height,
+               width: crop.width * media.width,
+               height: crop.height * media.height)
+    }
+
+    /// Inverse of `viewRect`. Returns nil while the media rect is not laid out yet.
+    static func normalized(_ rect: CGRect, in media: CGRect) -> CGRect? {
+        guard media.width > 1, media.height > 1 else { return nil }
+        return CGRect(x: (rect.minX - media.minX) / media.width,
+                      y: (rect.minY - media.minY) / media.height,
+                      width: rect.width / media.width,
+                      height: rect.height / media.height)
+    }
+
+    /// Shrinks `rect` to fit `media`, then slides it inside.
+    static func clamped(_ rect: CGRect, to media: CGRect) -> CGRect {
+        var result = rect
+        result.size.width = min(result.width, media.width)
+        result.size.height = min(result.height, media.height)
+        result.origin.x = min(max(result.minX, media.minX), media.maxX - result.width)
+        result.origin.y = min(max(result.minY, media.minY), media.maxY - result.height)
+        return result
+    }
+
+    /// Largest rect with `ratio` that fits `media`, centered on `center`, clamped inside.
+    static func aspectRect(ratio: CGFloat, center: CGPoint, in media: CGRect) -> CGRect {
+        var width = media.width
+        var height = width / ratio
+        if height > media.height {
+            height = media.height
+            width = height * ratio
+        }
+        let rect = CGRect(x: center.x - width / 2, y: center.y - height / 2, width: width, height: height)
+        return clamped(rect, to: media)
+    }
+
+    /// Corner order: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right.
+    static func corners(of rect: CGRect) -> [CGPoint] {
+        [rect.origin,
+         CGPoint(x: rect.maxX, y: rect.minY),
+         CGPoint(x: rect.minX, y: rect.maxY),
+         CGPoint(x: rect.maxX, y: rect.maxY)]
+    }
+
+    /// Result of dragging `corner` of `start` by `translation`; the opposite corner stays put.
+    static func resized(_ start: CGRect, corner: Int, translation: CGPoint,
+                        aspectRatio: CGFloat?, in media: CGRect) -> CGRect {
+        let anchor: CGPoint
+        var cornerPoint: CGPoint
+        switch corner {
+        case 0:
+            anchor = CGPoint(x: start.maxX, y: start.maxY)
+            cornerPoint = start.origin
+        case 1:
+            anchor = CGPoint(x: start.minX, y: start.maxY)
+            cornerPoint = CGPoint(x: start.maxX, y: start.minY)
+        case 2:
+            anchor = CGPoint(x: start.maxX, y: start.minY)
+            cornerPoint = CGPoint(x: start.minX, y: start.maxY)
+        default:
+            anchor = start.origin
+            cornerPoint = CGPoint(x: start.maxX, y: start.maxY)
+        }
+        cornerPoint.x += translation.x
+        cornerPoint.y += translation.y
+        var width = max(minimumViewSide, abs(cornerPoint.x - anchor.x))
+        var height = max(minimumViewSide, abs(cornerPoint.y - anchor.y))
+        if let ratio = aspectRatio, ratio > 0 {
+            if width / ratio > height {
+                height = width / ratio
+            } else {
+                width = height * ratio
+            }
+            let scale = min(1, media.width / width, media.height / height)
+            width *= scale
+            height *= scale
+        } else {
+            width = min(width, media.width)
+            height = min(height, media.height)
+        }
+        let originX = cornerPoint.x < anchor.x ? anchor.x - width : anchor.x
+        let originY = cornerPoint.y < anchor.y ? anchor.y - height : anchor.y
+        return clamped(CGRect(x: originX, y: originY, width: width, height: height), to: media)
+    }
+}

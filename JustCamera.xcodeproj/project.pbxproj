@@ -294,7 +294,8 @@
 				INFOPLIST_FILE = JustCamera/Info.plist;
 				INFOPLIST_KEY_NSCameraUsageDescription = "true!";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "True!";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Hi ";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save recorded videos to the photo library.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Select photos and videos to import into your private library.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UIMainStoryboardFile = Main;
@@ -313,6 +314,7 @@
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -330,7 +332,8 @@
 				INFOPLIST_FILE = JustCamera/Info.plist;
 				INFOPLIST_KEY_NSCameraUsageDescription = "true!";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "True!";
-				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Hi ";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save recorded videos to the photo library.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Select photos and videos to import into your private library.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchStoryboardName = LaunchScreen;
 				INFOPLIST_KEY_UIMainStoryboardFile = Main;
@@ -349,6 +352,7 @@
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = 1;
 			};
@@ -486,9 +490,10 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.2020apps.camerasample.JustCameraTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/JustCamera.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/JustCamera";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/TestCamera.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/TestCamera";
 			};
 			name = Debug;
 		};
@@ -505,9 +510,10 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.2020apps.camerasample.JustCameraTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/JustCamera.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/JustCamera";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/TestCamera.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/TestCamera";
 			};
 			name = Release;
 		};
@@ -522,6 +528,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.2020apps.camerasample.JustCameraUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = JustCamera;
@@ -539,6 +546,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.2020apps.camerasample.JustCameraUITests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = minimal;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = JustCamera;

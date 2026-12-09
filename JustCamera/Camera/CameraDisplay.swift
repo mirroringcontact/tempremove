@@ -119,7 +119,9 @@ final class CameraDisplayView: UIView {
 
     /// Largest 16:9 rect centered on the TV surface. Library media is staged
     /// here so its size is always 16:9 regardless of the mirrored canvas.
-    private var stageRect: CGRect {
+    private var stageRect: CGRect { Self.stageRect(in: bounds) }
+
+    nonisolated static func stageRect(in bounds: CGRect) -> CGRect {
         let aspect: CGFloat = 16.0 / 9.0
         var width = bounds.width
         var height = width / aspect
@@ -178,7 +180,7 @@ final class CameraDisplayView: UIView {
         mediaPlayerLayer.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(turns) * .pi / 2))
     }
 
-    private static func sanitizedViewport(_ rect: CGRect) -> CGRect {
+    nonisolated static func sanitizedViewport(_ rect: CGRect) -> CGRect {
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
         let clamped = rect.standardized.intersection(unit)
         if clamped.isNull || clamped.width < 0.001 || clamped.height < 0.001 { return unit }
@@ -186,7 +188,7 @@ final class CameraDisplayView: UIView {
     }
 
     /// Places the full media so `viewport` (normalized) aspect-fits inside `bounds`.
-    static func frame(for visibleSize: CGSize, viewport: CGRect, in bounds: CGRect) -> CGRect {
+    nonisolated static func frame(for visibleSize: CGSize, viewport: CGRect, in bounds: CGRect) -> CGRect {
         guard visibleSize.width > 0, visibleSize.height > 0, bounds.width > 0, bounds.height > 0 else { return bounds }
         let fittedScale = min(bounds.width / visibleSize.width, bounds.height / visibleSize.height)
         let fitted = CGSize(width: visibleSize.width * fittedScale, height: visibleSize.height * fittedScale)

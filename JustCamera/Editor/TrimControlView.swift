@@ -12,7 +12,6 @@ final class TrimControlView: UIView {
     private var startValue: Double = 0
     private var endValue: Double = 0
     private var currentTime: Double = 0
-    private let minimumRange: Double = 0.5
 
     private let strip = UIView()
     private var thumbnails: [UIImageView] = []
@@ -85,22 +84,13 @@ final class TrimControlView: UIView {
         setNeedsLayout()
     }
 
-    private var inset: CGFloat { 20 }
-    private var stripRect: CGRect {
-        CGRect(x: inset, y: 4, width: max(1, bounds.width - inset * 2), height: max(1, bounds.height - 8))
-    }
+    private var inset: CGFloat { TrimGeometry.handleInset }
+    private var stripRect: CGRect { TrimGeometry.stripRect(in: bounds) }
+    private var geometry: TrimGeometry { TrimGeometry(duration: duration, stripRect: stripRect) }
 
-    private func x(for time: Double) -> CGFloat {
-        let rect = stripRect
-        guard duration > 0 else { return rect.minX }
-        return rect.minX + rect.width * CGFloat(time / duration)
-    }
+    private func x(for time: Double) -> CGFloat { geometry.x(for: time) }
 
-    private func time(forX x: CGFloat) -> Double {
-        let rect = stripRect
-        guard rect.width > 0, duration > 0 else { return 0 }
-        return Double(min(1, max(0, (x - rect.minX) / rect.width))) * duration
-    }
+    private func time(forX x: CGFloat) -> Double { geometry.time(forX: x) }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -127,12 +117,13 @@ final class TrimControlView: UIView {
             dragEndValue = endValue
         }
         guard gesture.state == .began || gesture.state == .changed else { return }
-        let delta = Double(gesture.translation(in: self).x / max(1, stripRect.width)) * duration
+        let trim = geometry
+        let delta = trim.timeDelta(forTranslation: gesture.translation(in: self).x)
         if handle.tag == 1 {
-            startValue = min(max(0, dragStartValue + delta), endValue - minimumRange)
+            startValue = trim.clampedStart(dragStartValue + delta, end: endValue)
             onScrub?(startValue)
         } else {
-            endValue = max(min(duration, dragEndValue + delta), startValue + minimumRange)
+            endValue = trim.clampedEnd(dragEndValue + delta, start: startValue)
             onScrub?(endValue)
         }
         onRangeChanged?(startValue, endValue)

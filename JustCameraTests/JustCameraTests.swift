@@ -7,7 +7,7 @@
 
 import AVFoundation
 import Testing
-@testable import JustCamera
+@testable import TestCamera
 
 struct JustCameraTests {
 

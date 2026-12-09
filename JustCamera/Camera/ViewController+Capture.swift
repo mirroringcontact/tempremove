@@ -497,18 +497,10 @@ extension ViewController {
 
             let format = CMSampleBufferGetFormatDescription(videoBuffer)!
             let dimensions = CMVideoFormatDescriptionGetDimensions(format)
-            let swapsAxes = abs(Int((rotationRadians / (.pi / 2)).rounded())) % 2 == 1
-            let orientedWidth = CGFloat(swapsAxes ? dimensions.height : dimensions.width)
-            let orientedHeight = CGFloat(swapsAxes ? dimensions.width : dimensions.height)
-            let aspect = max(previewAspect, 0.01)
-            var width = Int(orientedWidth.rounded())
-            var height = Int((CGFloat(width) / aspect).rounded())
-            if CGFloat(height) > orientedHeight {
-                height = Int(orientedHeight.rounded())
-                width = Int((CGFloat(height) * aspect).rounded())
-            }
-            width = max(2, width & ~1)
-            height = max(2, height & ~1)
+            let size = RecordingFrameSize(sourceWidth: dimensions.width, sourceHeight: dimensions.height,
+                                          rotationRadians: rotationRadians, previewAspect: previewAspect)
+            let width = size.width
+            let height = size.height
 
             let videoSettings: [String: Any] = [
                 AVVideoCodecKey: AVVideoCodecType.h264,

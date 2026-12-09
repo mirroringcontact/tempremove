@@ -605,7 +605,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         subtitleLabel.text = "\(count) \(Self.filesWord(count)), \(Self.sizeText(libraryByteCount))"
     }
 
-    static func filesWord(_ count: Int) -> String {
+    nonisolated static func filesWord(_ count: Int) -> String {
         let tail = count % 100
         if tail >= 11 && tail <= 14 { return "файлов" }
         switch count % 10 {
@@ -615,7 +615,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         }
     }
 
-    static func sizeText(_ bytes: Int64) -> String {
+    nonisolated static func sizeText(_ bytes: Int64) -> String {
         let gigabytes = Double(bytes) / 1_000_000_000
         if gigabytes >= 1 {
             return "\(Int(gigabytes.rounded()))гб"

@@ -13,9 +13,14 @@
   Видимая 2-секундная «прогревочная» запись заменена невидимым фоновым прогревом
   (`prewarmRecordingPipeline` на `prewarmQueue`). Закрывает баг 10 и большую часть бага 11.
 - 2026-12-09: настроена работа с Claude Code (CLAUDE.md, PROGRESS.md, Docs/ARCHITECTURE.md, .claude/settings.json).
+- Миграция, шаг 1 (2026-12-10): чистая логика вынесена и покрыта тестами — `CropGeometry`,
+  `TrimGeometry`, `RecordingFrameSize`, `CameraDisplayView.stageRect/sanitizedViewport/frame`,
+  `filesWord/sizeText`. `SWIFT_STRICT_CONCURRENCY = minimal` (Swift 5).
+  Тесты раньше вообще не собирались: цель приложения называется `TestCamera` (модуль `TestCamera`),
+  а `TEST_HOST` и `@testable import` указывали на `JustCamera`. Исправлено, тесты идут.
 
 ## В работе
-- (пусто)
+- Миграция по плану Docs/ARCHITECTURE.md, по коммиту на шаг прямо в master (так решил владелец 2026-12-09).
 
 ## Следующие шаги (по плану миграции из Docs/ARCHITECTURE.md)
 1. Юнит-тесты на чистую логику (кроп, вьюпорт, триммер, размер кадра).
