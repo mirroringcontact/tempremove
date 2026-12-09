@@ -18,6 +18,7 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
         didSet { publishToDisplay() }
     }
     private(set) var player: AVPlayer?
+    var isZoomed: Bool { scrollView.zoomScale > 1.01 }
 
     private let scrollView = UIScrollView()
     private let content = UIView()
@@ -51,7 +52,7 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = .clear
         scrollView.delegate = self
         scrollView.minimumZoomScale = 1
         scrollView.maximumZoomScale = 6

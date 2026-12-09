@@ -8,6 +8,11 @@ extension VideoLibraryViewController {
                                            edits: edits, coordinator: appCoordinator) { [weak self] in
             self?.videos ?? []
         }
+        viewer.sourceFrame = { [weak self] url in
+            guard let self, let index = videos.firstIndex(where: { $0.url == url }),
+                  let cell = collectionView.cellForItem(at: IndexPath(item: index, section: 0)) else { return nil }
+            return cell.convert(cell.bounds, to: nil)
+        }
         mediaViewer = viewer
         showAppOverlay(viewer)
     }

@@ -18,11 +18,14 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
     private let items: () -> [SavedMedia]
     private var removed: Set<URL> = []
 
-    private let pager = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal,
+    let pager = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal,
                                              options: [.interPageSpacing: 24])
-    private let topBar = MediaViewerTopBar()
-    private let progressBar = VideoProgressBar()
-    private var chromeVisible = true
+    let topBar = MediaViewerTopBar()
+    let progressBar = VideoProgressBar()
+    var chromeVisible = true
+    /// Frame of the grid cell for a file, in window coordinates. The swipe-down close shrinks the media into it.
+    var sourceFrame: ((URL) -> CGRect?)?
+    var isDismissDragging = false
     private var isMuted = true
     private var didActivate = false
     private var playback = Playback.idle
@@ -43,7 +46,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
 
     required init?(coder: NSCoder) { fatalError("Use init(item:profile:media:display:edits:coordinator:items:)") }
 
-    private var currentPage: MediaPageController? {
+    var currentPage: MediaPageController? {
         pager.viewControllers?.first as? MediaPageController
     }
 
@@ -62,6 +65,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         topBar.show(date: initialItem.date)
         progressBar.isHidden = !initialItem.isVideo
         configureBars()
+        installDismissGesture()
     }
 
     override func viewDidAppear(_ animated: Bool) {
