@@ -1,0 +1,224 @@
+import AVFoundation
+import CoreImage
+import Foundation
+
+/// Turns camera frames into recordings. Each recording is a value that knows its file and the
+/// profile it belongs to. Writer state lives on `writerQueue`; the main thread never waits on it.
+final class RecordingPipeline: @unchecked Sendable {
+    struct Recording: Equatable, Sendable {
+        let url: URL
+        let profile: ProfileID
+    }
+
+    enum Outcome: Equatable, Sendable {
+        case saved
+        case discarded
+    }
+
+    private let media: MediaStore
+    private let writerQueue = DispatchQueue(label: "camera.writer.queue")
+    private let prewarmQueue = DispatchQueue(label: "camera.prewarm.queue", qos: .userInitiated)
+    private let context = CIContext(options: [.cacheIntermediates: false])
+
+    /// Guards the values the main thread and the frame queue read without touching writerQueue.
+    private let lock = NSLock()
+    private var recordingFlag = false
+    private var rotationDegrees: CGFloat = 0
+    private var previewAspect: CGFloat = 16.0 / 9.0
+    private var didStartPrewarm = false
+
+    // Accessed only on writerQueue.
+    private var current: Recording?
+    private var active: RecordingWriter?
+
+    init(media: MediaStore) {
+        self.media = media
+    }
+
+    /// Cheap and safe from any thread.
+    var isRecording: Bool { lock.withLock { recordingFlag } }
+
+    /// Angle between the camera frame and the saved video, in degrees.
+    func setRotation(degrees: CGFloat) { lock.withLock { rotationDegrees = degrees } }
+
+    /// Width / height of the on-screen preview; the saved frame keeps this aspect.
+    func setPreviewAspect(_ aspect: CGFloat) { lock.withLock { previewAspect = aspect } }
+
+    // MARK: Start and stop
+
+    /// Starts a recording for `profile`. Frames that arrive from now on are written.
+    func start(profile: ProfileID) throws -> Recording {
+        let recording = Recording(url: try media.recordingURL(for: profile), profile: profile)
+        lock.withLock { recordingFlag = true }
+        writerQueue.async { [self] in
+            active?.writer.cancelWriting()
+            current = recording
+            active = nil
+        }
+        return recording
+    }
+
+    /// Finishes the current recording and saves it to its own profile (or deletes it).
+    /// `completion` runs on main; it is not called if nothing was recording.
+    func stop(save: Bool, completion: @escaping @MainActor (Result<Outcome, Error>) -> Void) {
+        lock.withLock { recordingFlag = false }
+        let media = media
+        writerQueue.async { [self] in
+            guard let recording = current else { return }
+            let writer = active
+            current = nil
+            active = nil
+            func finish(_ result: Result<Outcome, Error>) {
+                DispatchQueue.main.async { completion(result) }
+            }
+            guard let writer, writer.writer.status == .writing else {
+                writer?.writer.cancelWriting()
+                try? FileManager.default.removeItem(at: recording.url)
+                finish(save ? .failure(Self.error(1, "Не удалось записать видео. Попробуйте ещё раз.")) : .success(.discarded))
+                return
+            }
+            writer.videoInput.markAsFinished()
+            writer.audioInput.markAsFinished()
+            writer.writer.finishWriting {
+                do {
+                    guard writer.writer.status == .completed else {
+                        throw writer.writer.error ?? Self.error(2, "Не удалось завершить запись видео.")
+                    }
+                    if save {
+                        try media.saveRecording(recording.url, to: recording.profile)
+                        finish(.success(.saved))
+                    } else {
+                        try FileManager.default.removeItem(at: recording.url)
+                        finish(.success(.discarded))
+                    }
+                } catch {
+                    finish(.failure(error))
+                }
+            }
+        }
+    }
+
+    private static func error(_ code: Int, _ text: String) -> NSError {
+        NSError(domain: "Recording", code: code, userInfo: [NSLocalizedDescriptionKey: text])
+    }
+
+    // MARK: Frames
+
+    private var frameParameters: (radians: CGFloat, aspect: CGFloat) {
+        lock.withLock { (-rotationDegrees * .pi / 180, previewAspect) }
+    }
+
+    /// Call for every camera frame, on the video output queue. writerQueue is held only for short
+    /// reads and the append; writer creation and the 4K render happen outside it.
+    func appendVideo(_ sampleBuffer: CMSampleBuffer) {
+        let (radians, aspect) = frameParameters
+        prewarmOnce(with: sampleBuffer, previewAspect: aspect, rotationRadians: radians)
+        guard isRecording else { return }
+        let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+
+        let snapshot: (recording: Recording, writer: RecordingWriter?)? = writerQueue.sync {
+            guard let current else { return nil }
+            return (current, active)
+        }
+        guard let snapshot else { return }
+
+        let writer: RecordingWriter
+        if let existing = snapshot.writer {
+            writer = existing
+        } else {
+            guard let made = RecordingWriter.make(url: snapshot.recording.url, videoBuffer: sampleBuffer,
+                                                  previewAspect: aspect, rotationRadians: radians) else { return }
+            made.writer.startWriting()
+            made.writer.startSession(atSourceTime: presentationTime)
+            let installed: Bool = writerQueue.sync {
+                // The recording may have been stopped or restarted while the writer was built.
+                guard current == snapshot.recording, active == nil else { return false }
+                active = made
+                return true
+            }
+            guard installed else {
+                made.writer.cancelWriting()
+                try? FileManager.default.removeItem(at: snapshot.recording.url)
+                return
+            }
+            writer = made
+        }
+
+        guard writer.writer.status == .writing,
+              writer.videoInput.isReadyForMoreMediaData,
+              let source = CMSampleBufferGetImageBuffer(sampleBuffer),
+              let pool = writer.adaptor.pixelBufferPool else { return }
+        var destination: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &destination) == kCVReturnSuccess,
+              let destination else { return }
+        RecordingWriter.render(source, into: destination, rotationRadians: radians, context: context)
+
+        // Append under writerQueue: stop() calls markAsFinished there, and appending after it raises.
+        writerQueue.sync {
+            guard current == snapshot.recording, active?.writer === writer.writer,
+                  writer.writer.status == .writing, writer.videoInput.isReadyForMoreMediaData else { return }
+            if !writer.adaptor.append(destination, withPresentationTime: presentationTime) {
+                #if DEBUG
+                print("Recording frame append failed: \(String(describing: writer.writer.error))")
+                #endif
+            }
+        }
+    }
+
+    /// Call for every microphone buffer, on the audio output queue.
+    func appendAudio(_ sampleBuffer: CMSampleBuffer) {
+        writerQueue.async { [self] in
+            guard current != nil, let writer = active, writer.writer.status == .writing,
+                  writer.audioInput.isReadyForMoreMediaData else { return }
+            writer.audioInput.append(sampleBuffer)
+        }
+    }
+
+    /*
+     Первая запись в процессе лагала: первые секунды видео были одним застывшим кадром.
+     Причина в разовой инициализации при первом использовании: Core Image компилирует
+     Metal-шейдеры для поворота/масштаба кадра, VideoToolbox поднимает H.264-кодер 4K.
+     Пока это идёт, рендер кадра и isReadyForMoreMediaData тормозят, AVCaptureVideoDataOutput
+     выбрасывает опоздавшие кадры (alwaysDiscardsLateVideoFrames), и в файле остаётся дыра.
+     Поэтому тот же путь (тот же CIContext, те же настройки writer) один раз прогоняется в фоне
+     во временный файл на первом кадре камеры: без затемнения и без блокировки кнопки записи.
+     */
+    private func prewarmOnce(with sampleBuffer: CMSampleBuffer, previewAspect: CGFloat, rotationRadians: CGFloat) {
+        let shouldStart: Bool = lock.withLock {
+            guard !didStartPrewarm else { return false }
+            didStartPrewarm = true
+            return true
+        }
+        guard shouldStart else { return }
+        prewarmQueue.async { [self] in
+            guard let source = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent("prewarm-" + UUID().uuidString + ".mp4")
+            guard let made = RecordingWriter.make(url: url, videoBuffer: sampleBuffer,
+                                                  previewAspect: previewAspect, rotationRadians: rotationRadians) else { return }
+            let started = Date()
+            made.writer.startWriting()
+            made.writer.startSession(atSourceTime: .zero)
+            made.audioInput.markAsFinished()
+            for index in 0..<10 {
+                guard made.writer.status == .writing, let pool = made.adaptor.pixelBufferPool else { break }
+                var destination: CVPixelBuffer?
+                guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &destination) == kCVReturnSuccess,
+                      let destination else { break }
+                RecordingWriter.render(source, into: destination, rotationRadians: rotationRadians, context: context)
+                let deadline = Date().addingTimeInterval(3)
+                while !made.videoInput.isReadyForMoreMediaData && Date() < deadline {
+                    usleep(10_000)
+                }
+                guard made.videoInput.isReadyForMoreMediaData else { break }
+                _ = made.adaptor.append(destination, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: 30))
+            }
+            made.videoInput.markAsFinished()
+            made.writer.finishWriting {
+                try? FileManager.default.removeItem(at: url)
+                #if DEBUG
+                print("Recording prewarm took \(String(format: "%.2f", Date().timeIntervalSince(started))) s")
+                #endif
+            }
+        }
+    }
+}

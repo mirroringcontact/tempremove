@@ -151,7 +151,7 @@ extension ViewController {
             let remainingRotation = captureRotation - output.videoRotationAngle
             let degrees = output.isVideoMirrored ? -remainingRotation : remainingRotation
             tvSurface?.rotationDegrees = degrees
-            videoOutputQueue.async { self.recordingRotation = degrees }
+            recorder.setRotation(degrees: degrees)
         }
     }
 

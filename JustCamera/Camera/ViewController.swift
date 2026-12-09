@@ -1,7 +1,6 @@
 import AVFoundation
 import AVKit
 import CoreImage
-import Darwin
 import UIKit
 
 final class ViewController: UIViewController, UIGestureRecognizerDelegate {
@@ -19,8 +18,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     
     let videoOutputQueue = DispatchQueue(label: "camera.video.output.queue")
     let audioOutputQueue = DispatchQueue(label: "camera.audio.output.queue")
-    let writerQueue = DispatchQueue(label: "camera.writer.queue")
-    let prewarmQueue = DispatchQueue(label: "camera.prewarm.queue", qos: .userInitiated)
 
     var captureStateTask: Task<Void, Never>?
     var previewLayer: AVCaptureVideoPreviewLayer!
@@ -54,25 +51,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     // Accessed only on videoOutputQueue.
     var tvShowsLibraryMedia = false
 
-    var isRecording = false
-    // Accessed only on videoOutputQueue.
-    var didStartPrewarm = false
-
-    var assetWriter: AVAssetWriter?
-    var videoInput: AVAssetWriterInput?
-    var audioInput: AVAssetWriterInput?
-    var outputURL: URL?
-    /// Profile captured when the current recording started. Accessed on writerQueue.
-    var recordingProfile: ProfileID?
-
-    var sessionStarted = false
-    var startTime: CMTime = .zero
-    let recordingContext = CIContext(options: [.cacheIntermediates: false])
-    var recordingAdaptor: AVAssetWriterInputPixelBufferAdaptor?
-    // Read and written on videoOutputQueue so each frame gets its own angle.
-    var recordingRotation: CGFloat = 0
-    // Width / height of the on-screen preview. The saved frame uses this aspect so it keeps the full screen width.
-    var recordingPixelAspect: CGFloat = 16.0 / 9.0
     var captureQuality: CaptureQuality = .uhd4K
     var qualityChangeID = 0
     private let qualityTitleLabel: UILabel = {
@@ -122,7 +100,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         let size = videoView.bounds.size
         guard size.width > 1, size.height > 1 else { return }
         let aspect = size.width / size.height
-        videoOutputQueue.async { self.recordingPixelAspect = aspect }
+        recorder.setPreviewAspect(aspect)
     }
 
     override func viewIsAppearing(_ animated: Bool) {
@@ -155,6 +133,10 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func noteEnteredBackground() {
+        // The camera stops in the background anyway; finish the file instead of leaving it open.
+        if recorder.isRecording {
+            stopRecording(isNeedToSaveToFile: true)
+        }
         access.noteEnteredBackground()
     }
 
@@ -450,7 +432,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func toggleRecording(isNeedToSaveToFile: Bool) {
-        if writerQueue.sync(execute: { isRecording }) {
+        if recorder.isRecording {
             stopRecording(isNeedToSaveToFile: isNeedToSaveToFile)
         } else if startRecording() {
             showAlert("yes")
@@ -459,7 +441,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     @IBAction func qualityClicked(_ sender: UIButton) {
         ButtonHaptics.shared.play()
-        guard !writerQueue.sync(execute: { isRecording }) else { return }
+        guard !recorder.isRecording else { return }
         let requested = captureQuality.toggled()
         captureQuality = requested
         showQualityTitleBriefly()
@@ -518,17 +500,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             self.leftBottomView.backgroundColor = .clear
         })
 
-    }
-
-    func isDebuggerAttached() -> Bool {
-        var info = kinfo_proc()
-        var mib = [CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()]
-        var size = MemoryLayout<kinfo_proc>.stride
-
-        let result = sysctl(&mib, 4, &info, &size, nil, 0)
-        guard result == 0 else { return false }
-
-        return (info.kp_proc.p_flag & P_TRACED) != 0
     }
 
 }

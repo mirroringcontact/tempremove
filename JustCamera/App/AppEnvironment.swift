@@ -7,12 +7,14 @@ final class AppEnvironment {
     let media: MediaStore
     let audio: AudioSessionService
     let capture: CaptureEngine
+    let recorder: RecordingPipeline
 
     init(access: AccessSession, media: MediaStore, audio: AudioSessionService = .shared) {
         self.access = access
         self.media = media
         self.audio = audio
         capture = CaptureEngine(audio: audio)
+        recorder = RecordingPipeline(media: media)
     }
 
     static func live() -> AppEnvironment {
