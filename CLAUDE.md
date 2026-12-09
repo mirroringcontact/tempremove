@@ -28,7 +28,7 @@
 - `Library/` — хранилище: `MediaStore` (протокол) → `FileMediaStore` (+`+Import`, `+Edits`), `MediaChangeBroadcaster`,
   `StagingRecovery`, `LibraryModels` (`SavedMedia`), `MediaImage` (миниатюры).
   Экраны: `VideoLibraryViewController` (+`+Chrome`, `+Selection`, `+Actions`, `+Playback`) и `LibraryGridModel`,
-  `VideoCell`, `LibraryPaging`, `PhotoViewController`, `LibraryPlayerViewController`, `LibraryPasswordController`,
+  `VideoCell`, `MediaViewerController` (+`MediaPageController`, `MediaViewerTopBar`, `VideoProgressBar`), `LibraryPasswordController`,
   `LibraryImport` + `ImportPhotoPickerHost`.
 - `Editor/` — `EditService` (сохранение правок), `PhotoRenderer`, `VideoEditComposition`, `CropGeometry`, `TrimGeometry`;
   экраны `PhotoEditor`, `VideoEditorViewController`, `CropOverlayView`, `TrimControlView`.

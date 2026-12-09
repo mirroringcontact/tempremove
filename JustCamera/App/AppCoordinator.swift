@@ -2,7 +2,7 @@ import AVKit
 import UIKit
 
 /// Owns navigation for one window scene: which route is up, the overlay stack,
-/// the library and its video player, the lock screen and the privacy curtain.
+/// the library, the lock screen and the privacy curtain.
 /// The camera controller is only the container view all of this is shown in.
 @MainActor
 final class AppCoordinator {
@@ -12,8 +12,6 @@ final class AppCoordinator {
 
     var overlays: [UIViewController] = []
     var closingOverlays: Set<ObjectIdentifier> = []
-    var videoController: AVPlayerViewController?
-    var onVideoClosed: (() -> Void)?
     var libraryController: VideoLibraryViewController?
     weak var lockController: LibraryPasswordController?
     var isTransitioning = false
@@ -137,14 +135,6 @@ final class AppCoordinator {
             (controller as? PendingWorkCancelling)?.cancelPendingWork()
             if controller.presentedViewController != nil { controller.dismiss(animated: false) }
             removeImmediately(controller)
-        }
-
-        if let controller = videoController {
-            controller.player?.pause()
-            removeImmediately(controller)
-            videoController = nil
-            onVideoClosed = nil
-            display.showCamera()
         }
 
         if let library = libraryController {

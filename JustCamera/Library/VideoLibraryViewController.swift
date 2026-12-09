@@ -38,24 +38,10 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     var loadingTask: Task<Void, Never>?
     var isApplyingItems = false
     var pendingItems: [SavedMedia]?
-    var loopingPlayer: AVPlayer?
-    /// The file the viewer or player shows. Paging steps from it by identity, not position.
-    var playbackURL: URL?
-    var keepPlaybackURL = false
-    var isPaging = false
-    var pageLoadID = 0
-    var pagePan: UIPanGestureRecognizer?
-    var pagePreview: UIImageView?
-    var pagePreviewDelta = 0
-    var pageBackdrop: UIView?
-    var pagePreviewObservation: NSKeyValueObservation?
-    var pagePreviewTimeout: DispatchWorkItem?
-    weak var videoViewer: LibraryPlayerViewController?
-    weak var photoViewer: PhotoViewController?
-    weak var playbackCoordinator: AppCoordinator?
+    /// The viewer opened from this grid, while it is on screen.
+    weak var mediaViewer: MediaViewerController?
     /// Set by the coordinator that shows this library.
     weak var appCoordinator: AppCoordinator?
-    var playbackEndObserver: NSObjectProtocol?
     let message = UILabel()
     var isPerformingAction = false
     var actionTask: Task<Void, Never>?
@@ -135,7 +121,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     @objc func closeLibrary() {
         guard !isPerformingAction else { return }
         ButtonHaptics.shared.play()
-        stopVideoPlayback()
         onClose?()
     }
 
@@ -255,11 +240,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         } else {
             collectionView.deselectItem(at: indexPath, animated: false)
             let item = videos[indexPath.item]
-            if item.isVideo {
-                presentVideo(item)
-            } else {
-                presentPhoto(item.url)
-            }
+            presentViewer(item)
         }
     }
 
@@ -271,9 +252,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     deinit {
         changesTask?.cancel()
-        if let playbackEndObserver {
-            NotificationCenter.default.removeObserver(playbackEndObserver)
-        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {

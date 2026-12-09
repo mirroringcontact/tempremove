@@ -1,4 +1,3 @@
-import AVKit
 import UIKit
 
 /// Showing and closing screens. Every screen is a child of the camera controller,
@@ -6,7 +5,7 @@ import UIKit
 extension AppCoordinator {
     private static func openEvent(for controller: UIViewController) -> AppRoute.Event? {
         switch controller {
-        case is PhotoViewController: return .openViewer
+        case is MediaViewerController: return .openViewer
         case is PhotoEditorViewController, is VideoEditorViewController: return .openEditor
         default: return nil
         }
@@ -14,7 +13,7 @@ extension AppCoordinator {
 
     private static func closeEvent(for controller: UIViewController) -> AppRoute.Event? {
         switch controller {
-        case is PhotoViewController: return .closeViewer
+        case is MediaViewerController: return .closeViewer
         case is PhotoEditorViewController, is VideoEditorViewController: return .closeEditor
         default: return nil
         }
@@ -61,7 +60,7 @@ extension AppCoordinator {
     }
 
     func closeLibrary() {
-        guard let library = libraryController, !isTransitioning, overlays.isEmpty, videoController == nil else { return }
+        guard let library = libraryController, !isTransitioning, overlays.isEmpty else { return }
         apply(.closeLibrary)
         isTransitioning = true
         library.willMove(toParent: nil)
@@ -131,8 +130,6 @@ extension AppCoordinator {
             closingOverlays.remove(identifier)
             if let top = overlays.last {
                 host?.view.accessibilityElements = [top.view as Any]
-            } else if let player = videoController {
-                host?.view.accessibilityElements = [player.view as Any]
             } else {
                 host?.view.accessibilityElements = nil
             }
@@ -159,79 +156,5 @@ extension AppCoordinator {
 
     func endLibraryPlayback() {
         host?.endLibraryPlayback()
-    }
-
-    func showLibraryVideo(_ controller: AVPlayerViewController, onClose: @escaping () -> Void,
-                          animated: Bool = true, coveringOverlays: Bool = false) -> Bool {
-        guard let library = libraryController, videoController == nil,
-              coveringOverlays || overlays.isEmpty, !isTransitioning,
-              let host, let window = host.view.window else { return false }
-        apply(.openViewer)
-        isTransitioning = true
-        videoController = controller
-        onVideoClosed = onClose
-        library.beginAppearanceTransition(false, animated: false)
-        library.view.isHidden = true
-        library.endAppearanceTransition()
-
-        host.addChild(controller)
-        controller.beginAppearanceTransition(true, animated: animated)
-        controller.view.frame = fullScreenFrame(in: host, window: window)
-        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        host.view.addSubview(controller.view)
-        host.view.accessibilityElements = [controller.view as Any]
-        if let libraryPlayer = controller as? LibraryPlayerViewController {
-            libraryPlayer.onClose = { [weak self] in self?.closeLibraryVideo() }
-        }
-        if let player = controller.player {
-            display.showVideo(player)
-        }
-        controller.view.layoutIfNeeded()
-        let finish = { [weak self, weak host] in
-            guard let self, let host, videoController === controller else { return }
-            controller.didMove(toParent: host)
-            controller.endAppearanceTransition()
-            isTransitioning = false
-            controller.player?.play()
-        }
-        if animated {
-            controller.view.alpha = 0
-            UIView.animate(withDuration: 0.2, animations: { controller.view.alpha = 1 }, completion: { _ in finish() })
-        } else {
-            controller.view.alpha = 1
-            finish()
-        }
-        return true
-    }
-
-    func closeLibraryVideo(animated: Bool = true) {
-        guard let controller = videoController, !isTransitioning else { return }
-        apply(.closeViewer)
-        isTransitioning = true
-        controller.player?.pause()
-        controller.willMove(toParent: nil)
-        controller.beginAppearanceTransition(false, animated: animated)
-        let finish = { [weak self] in
-            controller.view.transform = .identity
-            controller.view.removeFromSuperview()
-            controller.endAppearanceTransition()
-            controller.removeFromParent()
-            guard let self, videoController === controller else { return }
-            host?.view.accessibilityElements = nil
-            videoController = nil
-            let onClose = onVideoClosed
-            onVideoClosed = nil
-            onClose?()
-            display.showCamera()
-            libraryController?.beginAppearanceTransition(true, animated: false)
-            libraryController?.view.isHidden = false
-            libraryController?.endAppearanceTransition()
-            isTransitioning = false
-        }
-        if animated {
-            UIView.animate(withDuration: 0.2, animations: { controller.view.alpha = 0 }, completion: { _ in finish() })
-        } else {
-            finish()
-        }
     }
 }

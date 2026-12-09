@@ -1,0 +1,141 @@
+import AVFoundation
+import UIKit
+
+/// Play, progress and sound for the video on screen in the media viewer.
+final class VideoProgressBar: UIView {
+    static let height: CGFloat = 56
+
+    var onPlayPause: (() -> Void)?
+    var onMute: (() -> Void)?
+    private let glass = UIVisualEffectView(effect: UIGlassEffect())
+    private let playButton = UIButton()
+    private let muteButton = UIButton()
+    private let slider = UISlider()
+    private var player: AVPlayer?
+    private var timeObserver: Any?
+    private var statusObservation: NSKeyValueObservation?
+    private var isScrubbing = false
+    private var wasPlaying = false
+
+    private static let thumb: UIImage = UIGraphicsImageRenderer(size: CGSize(width: 14, height: 14)).image { _ in
+        UIColor.white.setFill()
+        UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 14, height: 14)).fill()
+    }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        glass.layer.cornerRadius = Self.height / 2
+        glass.clipsToBounds = true
+        glass.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(glass)
+
+        for button in [playButton, muteButton] {
+            var configuration = UIButton.Configuration.plain()
+            configuration.baseForegroundColor = .white
+            configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+            button.configuration = configuration
+            button.translatesAutoresizingMaskIntoConstraints = false
+        }
+        playButton.addAction(UIAction { [weak self] _ in self?.onPlayPause?() }, for: .touchUpInside)
+        muteButton.addAction(UIAction { [weak self] _ in self?.onMute?() }, for: .touchUpInside)
+
+        slider.minimumTrackTintColor = .white
+        slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.3)
+        slider.setThumbImage(Self.thumb, for: .normal)
+        slider.accessibilityLabel = "Позиция видео"
+        slider.addTarget(self, action: #selector(scrubBegan), for: .touchDown)
+        slider.addTarget(self, action: #selector(scrubChanged), for: .valueChanged)
+        slider.addTarget(self, action: #selector(scrubEnded), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+
+        let stack = UIStackView(arrangedSubviews: [playButton, slider, muteButton])
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 16
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        glass.contentView.addSubview(stack)
+        NSLayoutConstraint.activate([
+            heightAnchor.constraint(equalToConstant: Self.height),
+            glass.topAnchor.constraint(equalTo: topAnchor),
+            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
+            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
+            stack.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 12),
+            stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -12),
+            playButton.widthAnchor.constraint(equalToConstant: 44),
+            muteButton.widthAnchor.constraint(equalToConstant: 44)
+        ])
+        setMuted(true)
+        showPlaying(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+
+    deinit {
+        if let timeObserver { player?.removeTimeObserver(timeObserver) }
+    }
+
+    /// Follows `player`, or shows an empty bar for nil.
+    func bind(to player: AVPlayer?) {
+        guard player !== self.player else { return }
+        if let timeObserver { self.player?.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        statusObservation = nil
+        isScrubbing = false
+        self.player = player
+        slider.value = 0
+        guard let player else {
+            showPlaying(false)
+            return
+        }
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
+            self?.showTime(time)
+        }
+        statusObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
+            let playing = player.timeControlStatus != .paused
+            DispatchQueue.main.async { self?.showPlaying(playing) }
+        }
+    }
+
+    func setMuted(_ muted: Bool) {
+        muteButton.configuration?.image = UIImage(systemName: muted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+        muteButton.accessibilityLabel = muted ? "Включить звук" : "Выключить звук"
+    }
+
+    private func showPlaying(_ playing: Bool) {
+        playButton.configuration?.image = UIImage(systemName: playing ? "pause.fill" : "play.fill")
+        playButton.accessibilityLabel = playing ? "Пауза" : "Воспроизвести"
+    }
+
+    private func showTime(_ time: CMTime) {
+        guard !isScrubbing, let duration = player?.currentItem?.duration, duration.isNumeric,
+              duration.seconds > 0 else { return }
+        slider.value = Float(time.seconds / duration.seconds)
+    }
+
+    @objc private func scrubBegan() {
+        guard let player else { return }
+        isScrubbing = true
+        wasPlaying = player.rate != 0
+        player.pause()
+    }
+
+    @objc private func scrubChanged() {
+        seek(precise: false)
+    }
+
+    @objc private func scrubEnded() {
+        guard isScrubbing else { return }
+        seek(precise: true)
+        isScrubbing = false
+        if wasPlaying { player?.play() }
+    }
+
+    private func seek(precise: Bool) {
+        guard let player, let duration = player.currentItem?.duration, duration.isNumeric else { return }
+        let target = CMTime(seconds: duration.seconds * Double(slider.value), preferredTimescale: 600)
+        let tolerance = precise ? CMTime.zero : CMTime(seconds: 0.1, preferredTimescale: 600)
+        player.seek(to: target, toleranceBefore: tolerance, toleranceAfter: tolerance)
+    }
+}

@@ -27,7 +27,7 @@
 | `Editor/EditService` (+`PhotoRenderer`, `VideoEditComposition`) | сохранение правок: фото в полном разрешении через ImageIO с метаданными, отменяемый экспорт видео | `Task.detached`, отмена через отмену задачи |
 | `Camera/ViewController` (+`+Capture`, `+Television`) | экран камеры: превью, кнопки, приём кадров (`videoOutputQueue`, `audioOutputQueue`) и раздача их в `RecordingPipeline` и `CameraFrameSink` | main + очереди вывода |
 | `Library/VideoLibraryViewController` (+`+Chrome`, `+Selection`, `+Actions`, `+Playback`) | сетка медиатеки; список и выбор в `LibraryGridModel` (чистая модель с тестами) | main |
-| `Library/LibraryPaging`, `PhotoViewController`, `LibraryPlayerViewController` | просмотр и листание по URL файла | main |
+| `Library/MediaViewerController` (+`MediaPageController`, `MediaViewerTopBar`, `VideoProgressBar`) | единый просмотр фото и видео, листание по URL файла, верхняя панель неподвижна | main |
 | `Library/LibraryPasswordController` | экран PIN, проверку делает `AccessSession.submit` | main |
 | `Editor/PhotoEditor`, `VideoEditorViewController` | редакторы; профиль берут из папки файла (`media.profile(owning:)`) | main |
 

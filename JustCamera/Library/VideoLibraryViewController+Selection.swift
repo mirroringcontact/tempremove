@@ -21,16 +21,6 @@ extension VideoLibraryViewController {
     }
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === pagePan, let host = pagePan?.view {
-            guard !isPaging, isReadyToPage(host) else { return false }
-            let velocity = pagePan?.velocity(in: host.superview) ?? .zero
-            guard abs(velocity.x) > abs(velocity.y) * 1.2 else { return false }
-            if host === videoViewer?.view {
-                let transportTop = host.bounds.height - host.safeAreaInsets.bottom - 72
-                if (pagePan?.location(in: host).y ?? 0) >= transportTop { return false }
-            }
-            return true
-        }
         guard gestureRecognizer === selectionPan else { return true }
         let velocity = selectionPan.velocity(in: collectionView)
         return model.isSelecting && !isPerformingAction
