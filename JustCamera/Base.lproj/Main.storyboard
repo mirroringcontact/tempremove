@@ -31,16 +31,15 @@
                                 <buttonConfiguration key="configuration" style="plain"/>
                             </button>
                             <button opaque="NO" contentMode="scaleToFill" contentHorizontalAlignment="center" contentVerticalAlignment="center" lineBreakMode="middleTruncation" translatesAutoresizingMaskIntoConstraints="NO" id="z3M-OG-Cnj">
-                                <rect key="frame" x="208" y="428" width="24" height="100"/>
+                                <rect key="frame" x="170" y="428" width="100" height="100"/>
                                 <color key="backgroundColor" white="0.0" alpha="0.0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
                                 <constraints>
                                     <constraint firstAttribute="height" constant="100" id="p43-Pp-8hK"/>
+                                    <constraint firstAttribute="width" secondItem="z3M-OG-Cnj" secondAttribute="height" multiplier="1:1" id="uxS-pI-jd0"/>
                                 </constraints>
                                 <color key="tintColor" white="0.0" alpha="0.0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
                                 <state key="normal" title="Button"/>
-                                <buttonConfiguration key="configuration" style="filled">
-                                    <color key="baseBackgroundColor" white="0.0" alpha="0.0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
-                                </buttonConfiguration>
+                                <buttonConfiguration key="configuration" style="plain"/>
                                 <connections>
                                     <action selector="toogleZoomClicked:" destination="BYZ-38-t0r" eventType="touchUpInside" id="co2-ew-Ppf"/>
                                 </connections>
@@ -124,12 +123,12 @@
                                 </subviews>
                                 <color key="backgroundColor" white="0.0" alpha="0.0" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
                                 <constraints>
-                                    <constraint firstAttribute="height" constant="168" id="QlH-Hit-Ht"/>
-                                    <constraint firstAttribute="width" constant="168" id="QlW-Hit-Wd"/>
-                                    <constraint firstItem="QlB-Top-Btn" firstAttribute="leading" secondItem="QlV-Top-Ctr" secondAttribute="leading" id="QlL-Btn-Ld"/>
-                                    <constraint firstItem="QlB-Top-Btn" firstAttribute="top" secondItem="QlV-Top-Ctr" secondAttribute="top" id="QlT-Btn-Tp"/>
-                                    <constraint firstAttribute="trailing" secondItem="QlB-Top-Btn" secondAttribute="trailing" id="QlR-Btn-Tr"/>
                                     <constraint firstAttribute="bottom" secondItem="QlB-Top-Btn" secondAttribute="bottom" id="QlB-Btn-Bm"/>
+                                    <constraint firstAttribute="height" constant="168" id="QlH-Hit-Ht"/>
+                                    <constraint firstItem="QlB-Top-Btn" firstAttribute="leading" secondItem="QlV-Top-Ctr" secondAttribute="leading" id="QlL-Btn-Ld"/>
+                                    <constraint firstAttribute="trailing" secondItem="QlB-Top-Btn" secondAttribute="trailing" id="QlR-Btn-Tr"/>
+                                    <constraint firstItem="QlB-Top-Btn" firstAttribute="top" secondItem="QlV-Top-Ctr" secondAttribute="top" id="QlT-Btn-Tp"/>
+                                    <constraint firstAttribute="width" constant="168" id="QlW-Hit-Wd"/>
                                 </constraints>
                             </view>
                             <view alpha="0.0" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="XOb-HA-0lJ">
@@ -142,13 +141,13 @@
                         <constraints>
                             <constraint firstItem="Svb-tG-9ll" firstAttribute="leading" secondItem="8bC-Xf-vdC" secondAttribute="leading" id="2Hg-h8-LPi"/>
                             <constraint firstItem="qqt-Xs-c88" firstAttribute="top" secondItem="8bC-Xf-vdC" secondAttribute="top" id="CRb-Sj-Zir"/>
-                            <constraint firstItem="QlV-Top-Ctr" firstAttribute="centerX" secondItem="8bC-Xf-vdC" secondAttribute="centerX" id="QlX-Ctr-Pin"/>
-                            <constraint firstItem="QlV-Top-Ctr" firstAttribute="top" secondItem="8bC-Xf-vdC" secondAttribute="top" id="QlY-Top-Pin"/>
                             <constraint firstItem="mCQ-PC-s8E" firstAttribute="leading" secondItem="8bC-Xf-vdC" secondAttribute="leading" id="Gdx-E4-mPM"/>
                             <constraint firstItem="qqt-Xs-c88" firstAttribute="leading" secondItem="8bC-Xf-vdC" secondAttribute="leading" id="Hm5-I5-sw1"/>
                             <constraint firstAttribute="trailing" secondItem="XOb-HA-0lJ" secondAttribute="trailing" id="LWP-jt-6Ul"/>
                             <constraint firstItem="z3M-OG-Cnj" firstAttribute="centerY" secondItem="8bC-Xf-vdC" secondAttribute="centerY" id="Nce-2u-Sjn"/>
                             <constraint firstAttribute="bottom" secondItem="XOb-HA-0lJ" secondAttribute="bottom" id="OKf-qH-ksa"/>
+                            <constraint firstItem="QlV-Top-Ctr" firstAttribute="centerX" secondItem="8bC-Xf-vdC" secondAttribute="centerX" id="QlX-Ctr-Pin"/>
+                            <constraint firstItem="QlV-Top-Ctr" firstAttribute="top" secondItem="8bC-Xf-vdC" secondAttribute="top" id="QlY-Top-Pin"/>
                             <constraint firstItem="Svb-tG-9ll" firstAttribute="top" secondItem="8bC-Xf-vdC" secondAttribute="top" id="TJf-iH-ziZ"/>
                             <constraint firstItem="Svb-tG-9ll" firstAttribute="bottom" secondItem="8bC-Xf-vdC" secondAttribute="bottom" id="Wy2-NM-7zK"/>
                             <constraint firstAttribute="bottom" secondItem="9Xd-jy-GsW" secondAttribute="bottom" id="cDw-VQ-DMf"/>
