@@ -17,16 +17,12 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     @IBOutlet weak var recordButton: UIButton!
     @IBOutlet weak var qualityButton: UIButton!
     
-    let sessionQueue = DispatchQueue(label: "camera.session.queue")
     let videoOutputQueue = DispatchQueue(label: "camera.video.output.queue")
     let audioOutputQueue = DispatchQueue(label: "camera.audio.output.queue")
     let writerQueue = DispatchQueue(label: "camera.writer.queue")
     let prewarmQueue = DispatchQueue(label: "camera.prewarm.queue", qos: .userInitiated)
 
-    var captureSession: AVCaptureSession!
-    // Accessed on sessionQueue.
-    var isLibraryPlaybackActive = false
-    var didSuspendCaptureForPlayback = false
+    var captureStateTask: Task<Void, Never>?
     var previewLayer: AVCaptureVideoPreviewLayer!
     var previewRotationCoordinator: AVCaptureDevice.RotationCoordinator?
     var previewRotationObservation: NSKeyValueObservation?
@@ -58,13 +54,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     // Accessed only on videoOutputQueue.
     var tvShowsLibraryMedia = false
 
-    var videoDataOutput: AVCaptureVideoDataOutput!
-    var audioDataOutput: AVCaptureAudioDataOutput!
-
-    var currentVideoInput: AVCaptureDeviceInput?
-    var currentAudioInput: AVCaptureDeviceInput?
-
-    var currentCameraPosition: AVCaptureDevice.Position = .back
     var isRecording = false
     // Accessed only on videoOutputQueue.
     var didStartPrewarm = false
@@ -84,7 +73,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     var recordingRotation: CGFloat = 0
     // Width / height of the on-screen preview. The saved frame uses this aspect so it keeps the full screen width.
     var recordingPixelAspect: CGFloat = 16.0 / 9.0
-    fileprivate var currentZoom: ZoomLevel = .defaultZoom
     var captureQuality: CaptureQuality = .uhd4K
     var qualityChangeID = 0
     private let qualityTitleLabel: UILabel = {
@@ -477,8 +465,13 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         showQualityTitleBriefly()
         qualityChangeID += 1
         let changeID = qualityChangeID
-        sessionQueue.async { [weak self] in
-            self?.applyCaptureQuality(requested, changeID: changeID)
+        capture.setQuality(requested) { [weak self] applied in
+            guard let self, changeID == qualityChangeID else { return }
+            let corrected = captureQuality != applied
+            captureQuality = applied
+            if corrected {
+                showQualityTitleBriefly()
+            }
         }
     }
 
@@ -510,19 +503,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     @IBAction func toogleZoomClicked(_ sender: UIButton) {
         ButtonHaptics.shared.play()
-        guard let device = currentVideoInput?.device else { return }
-
-        let nextZoom = currentZoom.next
-        let zoom = min(nextZoom.rawValue, device.activeFormat.videoMaxZoomFactor)
-        do {
-            try device.lockForConfiguration()
-            device.videoZoomFactor = zoom
-            device.unlockForConfiguration()
-
-            currentZoom = nextZoom
-        } catch {
-            print("Zoom error: \(error)")
-        }
+        capture.cycleZoom()
     }
 
     func showAlert(_ text: String) {
@@ -579,22 +560,5 @@ enum CaptureQuality: Equatable {
             return .hd4K3840x2160
         }
         return .hd1920x1080
-    }
-}
-
-private enum ZoomLevel: CGFloat {
-    case defaultZoom = 1.0
-    case medium = 2.0
-    case max = 4.0
-
-    var next: ZoomLevel {
-        switch self {
-        case .defaultZoom:
-            return .medium
-        case .medium:
-            return .max
-        case .max:
-            return .defaultZoom
-        }
     }
 }

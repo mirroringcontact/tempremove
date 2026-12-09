@@ -1,0 +1,41 @@
+import AVFoundation
+
+/// What `CaptureEngine` reports to the camera screen.
+enum CaptureState: Equatable, Sendable {
+    case idle
+    /// Inputs and outputs are in place; the preview layer can attach. Not running yet.
+    case configured(CaptureQuality)
+    case running
+    /// `inBackground`: the system paused the camera because the app left the foreground;
+    /// it resumes by itself and needs no message.
+    case interrupted(reason: Int, inBackground: Bool)
+    case failed(message: String)
+    case permissionDenied(camera: Bool, microphone: Bool)
+
+    /// The user-facing text for a missing permission.
+    static func permissionMessage(camera: Bool, microphone: Bool) -> String {
+        switch (camera, microphone) {
+        case (true, true):
+            return "Нет доступа к камере и микрофону. Разрешите их в Настройках, чтобы снимать видео."
+        case (true, false):
+            return "Нет доступа к камере. Разрешите его в Настройках, чтобы снимать видео."
+        default:
+            return "Нет доступа к микрофону. Разрешите его в Настройках, чтобы записывать звук."
+        }
+    }
+}
+
+/// Whether the app may use a capture device, from `AVCaptureDevice.authorizationStatus`.
+enum CapturePermission: Equatable, Sendable {
+    case granted
+    case denied
+    case undetermined
+
+    init(_ status: AVAuthorizationStatus) {
+        switch status {
+        case .authorized: self = .granted
+        case .notDetermined: self = .undetermined
+        default: self = .denied
+        }
+    }
+}

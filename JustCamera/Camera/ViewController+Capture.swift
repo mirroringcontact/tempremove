@@ -1,22 +1,9 @@
 import AVFoundation
 import AVKit
 import CoreImage
-import Darwin
 import UIKit
 
 extension ViewController {
-
-    var audio: AudioSessionService { environment.audio }
-
-    func setupAudioSession() {
-        do {
-            try audio.activate(.recording)
-        } catch {
-            #if DEBUG
-            print("Audio session setup error: \(error)")
-            #endif
-        }
-    }
 
     func setupRemoteControlEvents() {
         UIApplication.shared.beginReceivingRemoteControlEvents()
@@ -81,275 +68,84 @@ extension ViewController {
         recordingContext.render(frame, to: destination)
     }
 
+    var capture: CaptureEngine { environment.capture }
+
+    /// Hands the sample outputs to this controller and starts the camera. Results arrive in `captureStates`.
     func setupCaptureSession() {
-        captureSession = AVCaptureSession()
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(resumeCaptureSession),
-            name: AVCaptureSession.interruptionEndedNotification, object: captureSession
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(resumeCaptureSession),
-            name: UIApplication.didBecomeActiveNotification, object: nil
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(captureSessionFailed(_:)),
-            name: AVCaptureSession.runtimeErrorNotification, object: captureSession
-        )
-        NotificationCenter.default.addObserver(
-            self, selector: #selector(captureSessionInterrupted(_:)),
-            name: AVCaptureSession.wasInterruptedNotification, object: captureSession
-        )
-
-        sessionQueue.async { [weak self] in
-            guard let self else { return }
-
-            self.setupAudioSession()
-            self.captureSession.beginConfiguration()
-
-            do {
-                try self.configureVideoInput(position: self.currentCameraPosition)
-                try self.configureAudioInput()
-                self.configureVideoOutput()
-                self.configureAudioOutput()
-            } catch {
-                self.captureSession.commitConfiguration()
-                DispatchQueue.main.async {
-                    self.presentRecordingError(error)
-                }
-                return
+        capture.isRecording = { [writerQueue, weak self] in
+            writerQueue.sync { self?.isRecording ?? false }
+        }
+        let states = capture.states
+        captureStateTask = Task { [weak self] in
+            for await state in states {
+                self?.handleCaptureState(state)
             }
+        }
+        capture.start(videoDelegate: self, videoQueue: videoOutputQueue,
+                      audioDelegate: self, audioQueue: audioOutputQueue)
+    }
 
-            let appliedQuality = self.setCapturePreset(for: .uhd4K)
-            self.captureSession.commitConfiguration()
-
-            DispatchQueue.main.async {
-                self.captureQuality = appliedQuality
-                self.previewLayer = AVCaptureVideoPreviewLayer(session: self.captureSession)
-                self.previewLayer.backgroundColor = UIColor.black.cgColor
-                self.previewLayer.videoGravity = .resizeAspectFill
-                self.layoutCameraPreview()
-                self.videoView.layer.addSublayer(self.previewLayer)
-                self.updatePreviewOrientation()
-                self.registerTVPreview()
-            }
-
-            self.captureSession.startRunning()
-            DispatchQueue.main.async {
-                if !self.captureSession.isRunning {
-                    self.presentRecordingError(NSError(domain: "Camera", code: -3,
-                        userInfo: [NSLocalizedDescriptionKey: "Не удалось запустить камеру. Проверьте разрешения камеры и микрофона в настройках iPhone."]))
-                }
-            }
+    func handleCaptureState(_ state: CaptureState) {
+        switch state {
+        case .idle, .running:
+            break
+        case .configured(let quality):
+            captureQuality = quality
+            previewLayer = AVCaptureVideoPreviewLayer(session: capture.session)
+            previewLayer.backgroundColor = UIColor.black.cgColor
+            previewLayer.videoGravity = .resizeAspectFill
+            layoutCameraPreview()
+            videoView.layer.addSublayer(previewLayer)
+            updatePreviewOrientation()
+            registerTVPreview()
+        case .failed(let message):
+            darkView.alpha = 0
+            presentRecordingError(NSError(domain: "Camera", code: -3, userInfo: [NSLocalizedDescriptionKey: message]))
+        case .interrupted(let reason, let inBackground):
+            // Background interruptions end automatically when the app becomes active.
+            guard !inBackground, viewIfLoaded?.window != nil, libraryController == nil, overlays.isEmpty else { return }
+            let description = AVCaptureSession.InterruptionReason(rawValue: reason).map { "\($0)" } ?? "\(reason)"
+            presentRecordingError(NSError(domain: "Camera", code: reason,
+                userInfo: [NSLocalizedDescriptionKey: "Камера временно недоступна. Причина прерывания: \(description)."]))
+        case .permissionDenied(let camera, let microphone):
+            presentPermissionAlert(CaptureState.permissionMessage(camera: camera, microphone: microphone))
         }
     }
 
-    func applyCaptureQuality(_ requested: CaptureQuality, changeID: Int) {
-        captureSession.beginConfiguration()
-        let applied = setCapturePreset(for: requested)
-        captureSession.commitConfiguration()
-        DispatchQueue.main.async { [weak self] in
-            guard let self, changeID == qualityChangeID else { return }
-            let corrected = captureQuality != applied
-            captureQuality = applied
-            if corrected {
-                showQualityTitleBriefly()
+    func presentPermissionAlert(_ message: String) {
+        let alert = AppAlertController(title: "Нужен доступ", message: message)
+        alert.addAction(AppAlertAction(title: "Открыть Настройки", style: .default) { _ in
+            ButtonHaptics.shared.play()
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url)
             }
-        }
-    }
-
-    func setCapturePreset(for quality: CaptureQuality) -> CaptureQuality {
-        let preset = quality.preset(supports4K: captureSession.canSetSessionPreset(.hd4K3840x2160))
-        if captureSession.canSetSessionPreset(preset) {
-            captureSession.sessionPreset = preset
-        }
-        return captureSession.sessionPreset == .hd4K3840x2160 ? .uhd4K : .hd1920
+        })
+        alert.addAction(AppAlertAction(title: "OK", style: .cancel) { _ in
+            ButtonHaptics.shared.play()
+        })
+        showOverlay(alert)
     }
 
     func beginLibraryPlayback(completion: @escaping (Error?) -> Void) {
-        let audio = audio
-        sessionQueue.async {
-            self.isLibraryPlaybackActive = true
-            let isRecording = self.writerQueue.sync { self.isRecording }
-            self.didSuspendCaptureForPlayback = !isRecording
-            do {
-                if isRecording {
-                    try audio.activate(.playbackWhileRecording)
-                } else {
-                    self.captureSession.stopRunning()
-                    try audio.activate(.playback)
-                }
-                DispatchQueue.main.async { completion(nil) }
-            } catch {
-                self.endLibraryPlayback()
-                DispatchQueue.main.async { completion(error) }
-            }
-        }
+        capture.suspendForPlayback { completion($0) }
     }
 
     func endLibraryPlayback() {
-        let audio = audio
-        sessionQueue.async {
-            guard self.isLibraryPlaybackActive else { return }
-            self.isLibraryPlaybackActive = false
-            guard self.didSuspendCaptureForPlayback else {
-                audio.endPlaybackWhileRecording()
-                return
-            }
-            self.didSuspendCaptureForPlayback = false
-            self.setupAudioSession()
-            if !self.captureSession.isRunning && !self.captureSession.isInterrupted {
-                self.captureSession.startRunning()
-            }
-        }
+        capture.resumeAfterPlayback()
     }
 
-    @objc func resumeCaptureSession() {
-        sessionQueue.async { [weak self] in
-            guard let self, !self.isLibraryPlaybackActive, self.currentVideoInput != nil,
-                  !self.captureSession.isRunning,
-                  !self.captureSession.isInterrupted else { return }
-            self.captureSession.startRunning()
-        }
+    func resumeCaptureSession() {
+        capture.resume()
     }
 
-    @objc func captureSessionFailed(_ notification: Notification) {
-        guard let error = notification.userInfo?[AVCaptureSessionErrorKey] as? AVError else { return }
-        if error.code == .mediaServicesWereReset {
-            resumeCaptureSession()
-        } else {
-            DispatchQueue.main.async {
-                self.darkView.alpha = 0
-                self.presentRecordingError(error)
-            }
-        }
-    }
-
-    @objc func captureSessionInterrupted(_ notification: Notification) {
-        guard let value = notification.userInfo?[AVCaptureSessionInterruptionReasonKey] as? NSNumber,
-              let reason = AVCaptureSession.InterruptionReason(rawValue: value.intValue) else { return }
-        print("Capture session interrupted: \(reason)")
-        // Background interruptions end automatically when the app becomes active.
-        if reason == .videoDeviceNotAvailableInBackground { return }
-        DispatchQueue.main.async {
-            guard self.viewIfLoaded?.window != nil, self.libraryController == nil, self.overlays.isEmpty else { return }
-            let error = NSError(domain: "Camera", code: value.intValue,
-                userInfo: [NSLocalizedDescriptionKey: "Камера временно недоступна. Причина прерывания: \(reason)."])
-            self.presentRecordingError(error)
-        }
-    }
-
-    func configureVideoInput(position: AVCaptureDevice.Position) throws {
-        guard let camera = camera(for: position) else {
-            throw NSError(domain: "Camera", code: -1, userInfo: [
-                NSLocalizedDescriptionKey: "Camera not found"
-            ])
-        }
-
-        let input = try AVCaptureDeviceInput(device: camera)
-
-        if let currentVideoInput {
-            captureSession.removeInput(currentVideoInput)
-        }
-
-        guard captureSession.canAddInput(input) else {
-            throw NSError(domain: "Camera", code: -2, userInfo: [
-                NSLocalizedDescriptionKey: "Cannot add video input"
-            ])
-        }
-
-        captureSession.addInput(input)
-        currentVideoInput = input
-    }
-
-    func configureAudioInput() throws {
-        guard let microphone = AVCaptureDevice.default(for: .audio) else {
-            throw NSError(domain: "Audio", code: -1, userInfo: [
-                NSLocalizedDescriptionKey: "Microphone not found"
-            ])
-        }
-
-        let input = try AVCaptureDeviceInput(device: microphone)
-
-        guard captureSession.canAddInput(input) else {
-            throw NSError(domain: "Audio", code: -2, userInfo: [
-                NSLocalizedDescriptionKey: "Cannot add audio input"
-            ])
-        }
-
-        captureSession.addInput(input)
-        currentAudioInput = input
-    }
-
-    func configureVideoOutput() {
-        videoDataOutput = AVCaptureVideoDataOutput()
-        videoDataOutput.alwaysDiscardsLateVideoFrames = true
-        videoDataOutput.videoSettings = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
-        ]
-        videoDataOutput.setSampleBufferDelegate(self, queue: videoOutputQueue)
-
-        guard captureSession.canAddOutput(videoDataOutput) else {
-            print("Cannot add video output")
-            return
-        }
-
-        captureSession.addOutput(videoDataOutput)
-    }
-
-    func configureAudioOutput() {
-        audioDataOutput = AVCaptureAudioDataOutput()
-        audioDataOutput.setSampleBufferDelegate(self, queue: audioOutputQueue)
-
-        guard captureSession.canAddOutput(audioDataOutput) else {
-            print("Cannot add audio output")
-            return
-        }
-
-        captureSession.addOutput(audioDataOutput)
-    }
-
-    func camera(for position: AVCaptureDevice.Position) -> AVCaptureDevice? {
-        let devices = AVCaptureDevice.DiscoverySession(
-            deviceTypes: [.builtInWideAngleCamera],
-            mediaType: .video,
-            position: .unspecified
-        ).devices
-
-        return devices.first { $0.position == position }
-    }
-
-    @objc
     func flipCamera() {
-        sessionQueue.async { [weak self] in
+        capture.switchCamera(outputOrientation: lastLandscapeOrientation) { [weak self] applied, error in
             guard let self else { return }
-
-            self.captureSession.beginConfiguration()
-
-            let newPosition: AVCaptureDevice.Position = self.currentCameraPosition == .back ? .front : .back
-
-            do {
-                try self.configureVideoInput(position: newPosition)
-                self.currentCameraPosition = newPosition
-
-                if let connection = self.videoDataOutput?.connection(with: .video),
-                   connection.isVideoMirroringSupported {
-                    connection.videoOrientation = self.lastLandscapeOrientation
-                    connection.isVideoMirrored = (newPosition == .front)
-                }
-            } catch {
-                print("Flip camera error: \(error)")
-            }
-
-            if !self.writerQueue.sync(execute: { self.isRecording }) {
-                _ = self.setCapturePreset(for: self.captureQuality)
-            }
-            self.captureSession.commitConfiguration()
-            let applied: CaptureQuality = self.captureSession.sessionPreset == .hd4K3840x2160 ? .uhd4K : .hd1920
-
-            DispatchQueue.main.async {
-                self.captureQuality = applied
-                self.updatePreviewOrientation()
-            }
+            #if DEBUG
+            if let error { print("Flip camera error: \(error)") }
+            #endif
+            captureQuality = applied
+            updatePreviewOrientation()
         }
     }
 
@@ -588,7 +384,7 @@ extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
                        from connection: AVCaptureConnection) {
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
 
-        if output === videoDataOutput {
+        if output === capture.videoOutput {
             if !didStartPrewarm {
                 didStartPrewarm = true
                 prewarmRecordingPipeline(with: sampleBuffer,
@@ -600,7 +396,7 @@ extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
                 if renderer.isReadyForMoreMediaData { renderer.enqueue(sampleBuffer) }
             }
             handleVideo(sampleBuffer)
-        } else if output === audioDataOutput {
+        } else if output === capture.audioOutput {
             handleAudio(sampleBuffer)
         }
     }
@@ -609,7 +405,7 @@ extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
     func captureOutput(_ output: AVCaptureOutput,
                        didDrop sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
-        guard output === videoDataOutput, writerQueue.sync(execute: { isRecording }) else { return }
+        guard output === capture.videoOutput, writerQueue.sync(execute: { isRecording }) else { return }
         let reason = CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_DroppedFrameReason, attachmentModeOut: nil)
         print("Recording dropped video frame: \(String(describing: reason))")
     }
