@@ -399,13 +399,17 @@ extension ViewController {
         }
     }
 
-    func startRecording() {
+    /// Starts a recording owned by the current profile. Refuses while the app is locked.
+    @discardableResult
+    func startRecording() -> Bool {
+        guard let profile = access.currentProfile else { return false }
         do {
             let url = try VideoLibrary.recordingURL()
             // async: the main thread must not wait for writerQueue. The queue is FIFO,
             // so a later writerQueue.sync read on main still sees isRecording == true.
             writerQueue.async { [self] in
                 outputURL = url
+                recordingProfile = profile
                 assetWriter = nil
                 videoInput = nil
                 audioInput = nil
@@ -414,9 +418,11 @@ extension ViewController {
                 recordingAdaptor = nil
                 isRecording = true
             }
+            return true
         } catch {
             darkView.alpha = 0
             presentRecordingError(error)
+            return false
         }
     }
 
@@ -424,9 +430,10 @@ extension ViewController {
         writerQueue.async { [weak self] in
             guard let self, self.isRecording else { return }
             self.isRecording = false
-            guard let url = self.outputURL else { return }
+            guard let url = self.outputURL, let profile = self.recordingProfile else { return }
             let writer = self.assetWriter
             self.outputURL = nil
+            self.recordingProfile = nil
             self.assetWriter = nil
 
             guard let writer, writer.status == .writing else {
@@ -452,7 +459,7 @@ extension ViewController {
                             userInfo: [NSLocalizedDescriptionKey: "Не удалось завершить запись видео."])
                     }
                     if isNeedToSaveToFile {
-                        try VideoLibrary.save(url)
+                        try VideoLibrary.save(url, to: profile)
                     } else {
                         try FileManager.default.removeItem(at: url)
                     }

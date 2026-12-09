@@ -36,10 +36,11 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     var tvRotationObservation: NSKeyValueObservation?
     var displayRegistration: UISceneAccessoryRegistration?
     var libraryController: VideoLibraryViewController?
-    var isAppLocked = true
-    var backgroundedAt: Date?
+    /// Injected by SceneDelegate before the view loads.
+    var environment: AppEnvironment!
+    var access: AccessSession { environment.access }
+    var isAppLocked: Bool { access.isLocked }
     weak var appLockController: LibraryPasswordController?
-    let lockAfterBackground: TimeInterval = 5
     var overlays: [UIViewController] = []
     var closingOverlays: Set<ObjectIdentifier> = []
     var videoController: AVPlayerViewController?
@@ -72,6 +73,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     var videoInput: AVAssetWriterInput?
     var audioInput: AVAssetWriterInput?
     var outputURL: URL?
+    /// Profile captured when the current recording started. Accessed on writerQueue.
+    var recordingProfile: ProfileID?
 
     var sessionStarted = false
     var startTime: CMTime = .zero
@@ -165,15 +168,11 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func noteEnteredBackground() {
-        backgroundedAt = Date()
+        access.noteEnteredBackground()
     }
 
     func noteReturnedToForeground() {
-        guard let backgroundedAt else { return }
-        let elapsed = Date().timeIntervalSince(backgroundedAt)
-        self.backgroundedAt = nil
-        guard elapsed > lockAfterBackground else { return }
-        isAppLocked = true
+        access.noteWillEnterForeground()
         presentAppLockIfNeeded()
     }
 
@@ -184,12 +183,10 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     func presentAppLockIfNeeded() {
         guard isAppLocked, appLockController == nil, view.window != nil else { return }
         videoController?.player?.pause()
-        let password = LibraryPasswordController()
+        let password = LibraryPasswordController(access: access)
         password.allowsCancel = false
-        password.onSubmit = { [weak self] user in
-            VideoLibrary.signIn(user)
+        password.onSubmit = { [weak self] _ in
             guard let self else { return }
-            isAppLocked = false
             showCameraAfterUnlock()
             appLockController = nil
             refreshInterfaceOrientation()
@@ -229,8 +226,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     func presentLibrary() {
         guard libraryController == nil, !isLibraryTransitioning, overlays.isEmpty,
-              let window = view.window else { return }
-        let library = VideoLibraryViewController()
+              let profile = access.currentProfile, let window = view.window else { return }
+        let library = VideoLibraryViewController(profile: profile)
         library.onClose = { [weak self] in self?.closeLibrary() }
         libraryController = library
         isLibraryTransitioning = true
@@ -468,8 +465,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     func toggleRecording(isNeedToSaveToFile: Bool) {
         if writerQueue.sync(execute: { isRecording }) {
             stopRecording(isNeedToSaveToFile: isNeedToSaveToFile)
-        } else {
-            startRecording()
+        } else if startRecording() {
             showAlert("yes")
         }
     }

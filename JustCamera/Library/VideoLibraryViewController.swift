@@ -8,6 +8,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     var onClose: (() -> Void)?
+    /// The profile this library shows. Fixed for the controller's lifetime.
+    let profile: ProfileID
     let collectionView: UICollectionView
     let header = UIStackView()
     let footer = UIStackView()
@@ -59,7 +61,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     var autoScrollTimer: Timer?
     lazy var selectionPan = UIPanGestureRecognizer(target: self, action: #selector(dragSelection(_:)))
 
-    init() {
+    init(profile: ProfileID) {
+        self.profile = profile
         let layout = UICollectionViewFlowLayout()
         layout.minimumInteritemSpacing = 2
         layout.minimumLineSpacing = 2
@@ -67,7 +70,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         super.init(nibName: nil, bundle: nil)
     }
 
-    required init?(coder: NSCoder) { fatalError("Use init()") }
+    required init?(coder: NSCoder) { fatalError("Use init(profile:)") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -244,9 +247,10 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     @objc func reloadVideos() {
         loadingTask?.cancel()
+        let profile = profile
         loadingTask = Task { [weak self] in
             do {
-                let items = try await Task.detached { try VideoLibrary.videos() }.value
+                let items = try await Task.detached { try VideoLibrary.videos(in: profile) }.value
                 guard !Task.isCancelled, let self else { return }
                 applyItems(items)
             } catch {

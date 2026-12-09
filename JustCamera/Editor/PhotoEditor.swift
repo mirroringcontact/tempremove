@@ -6,6 +6,8 @@ final class PhotoEditorViewController: UIViewController {
     private enum Mode { case crop, rotate }
 
     private let sourceURL: URL
+    /// The profile that owns the source file, captured when the editor opens.
+    private let profile: ProfileID?
     private var sourceImage: UIImage?
     private var quarterTurns = 0
     private var mode: Mode = .crop
@@ -24,6 +26,7 @@ final class PhotoEditorViewController: UIViewController {
 
     init(url: URL) {
         sourceURL = url
+        profile = VideoLibrary.profile(owning: url)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -345,12 +348,13 @@ final class PhotoEditorViewController: UIViewController {
         guard !isSaving, sourceImage != nil else { return }
         isSaving = true
         savingOverlay.isHidden = false
-        Task { [weak self, sourceURL] in
+        Task { [weak self, sourceURL, profile] in
             let image = self?.renderedImage()
             do {
-                guard let image else { throw CocoaError(.fileReadUnknown) }
+                guard let image, let profile else { throw CocoaError(.fileReadUnknown) }
                 try await Task.detached {
-                    try VideoLibrary.saveEditedPhoto(image, replacing: replacingOriginal ? sourceURL : nil)
+                    try VideoLibrary.saveEditedPhoto(image, profile: profile,
+                                                     replacing: replacingOriginal ? sourceURL : nil)
                 }.value
                 guard let self else { return }
                 isSaving = false

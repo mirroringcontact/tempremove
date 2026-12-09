@@ -60,6 +60,7 @@ extension VideoLibraryViewController {
         beginImportProgress(total: results.count)
         updateSelectionControls()
         let assets = assetsByIdentifier(results.compactMap(\.assetIdentifier))
+        let profile = profile
         importTask = Task { [weak self] in
             var failures = 0
             var firstError: String?
@@ -80,9 +81,9 @@ extension VideoLibraryViewController {
                 }
                 do {
                     if let identifier = result.assetIdentifier, let asset = assets[identifier] {
-                        try await VideoLibrary.importItem(from: asset, reportProgress: report)
+                        try await VideoLibrary.importItem(from: asset, into: profile, reportProgress: report)
                     } else {
-                        try await VideoLibrary.importProvider(result.itemProvider, reportProgress: report)
+                        try await VideoLibrary.importProvider(result.itemProvider, into: profile, reportProgress: report)
                     }
                 } catch {
                     failures += 1

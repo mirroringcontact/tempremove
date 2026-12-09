@@ -5,17 +5,8 @@ import UniformTypeIdentifiers
 
 enum VideoLibrary {
     static let didChange = Notification.Name("VideoLibraryDidChange")
-    private static let accountKey = "library.account"
     private static let lock = NSLock()
-    private static var signedInAccount = UserDefaults.standard.string(forKey: accountKey) ?? LibraryUser.owner.storageName
     private static var didMigrateLegacyLibrary = false
-
-    static func signIn(_ user: LibraryUser) {
-        lock.lock()
-        signedInAccount = user.storageName
-        lock.unlock()
-        UserDefaults.standard.set(user.storageName, forKey: accountKey)
-    }
 
     /// New files inherit the folder's protection: unreadable while the phone is locked,
     /// and the folder stays part of the device backup so media survives a restore.
@@ -37,14 +28,13 @@ enum VideoLibrary {
         return url
     }
 
-    private static func libraryDirectory() throws -> URL {
+    private static func libraryDirectory(for profile: ProfileID) throws -> URL {
         lock.lock()
-        let account = signedInAccount
         let shouldMigrate = !didMigrateLegacyLibrary
         if shouldMigrate { didMigrateLegacyLibrary = true }
         lock.unlock()
         if shouldMigrate { try migrateLegacyLibrary() }
-        let folder = try directory("Accounts").appendingPathComponent(account, isDirectory: true)
+        let folder = try directory("Accounts").appendingPathComponent(profile.storageName, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         protect(folder)
         return folder
@@ -53,7 +43,7 @@ enum VideoLibrary {
     /// Files saved before accounts existed belong to the owner.
     private static func migrateLegacyLibrary() throws {
         let legacy = try directory("Videos")
-        let owner = try directory("Accounts").appendingPathComponent(LibraryUser.owner.storageName, isDirectory: true)
+        let owner = try directory("Accounts").appendingPathComponent(ProfileID.owner.storageName, isDirectory: true)
         try FileManager.default.createDirectory(at: owner, withIntermediateDirectories: true)
         protect(owner)
         let files = try FileManager.default.contentsOfDirectory(at: legacy, includingPropertiesForKeys: [.isRegularFileKey])
@@ -70,15 +60,20 @@ enum VideoLibrary {
         try directory("RecordingStaging").appendingPathComponent(UUID().uuidString + ".mp4")
     }
 
-    private static func isLibraryFile(_ url: URL) -> Bool {
-        guard let library = try? libraryDirectory() else { return false }
+    private static func isLibraryFile(_ url: URL, of profile: ProfileID) -> Bool {
+        guard let library = try? libraryDirectory(for: profile) else { return false }
         return url.standardizedFileURL.deletingLastPathComponent() == library.standardizedFileURL
     }
 
+    /// The profile whose folder holds `url`, or nil for files outside the library.
+    static func profile(owning url: URL) -> ProfileID? {
+        ProfileID.allCases.first { isLibraryFile(url, of: $0) }
+    }
+
     /// Copies a file into the signed-in account folder and stamps it as newly added.
-    private static func copyIntoLibrary(_ source: URL) throws {
+    private static func copyIntoLibrary(_ source: URL, profile: ProfileID) throws {
         let ext = source.pathExtension.isEmpty ? "dat" : source.pathExtension
-        let destination = try libraryDirectory().appendingPathComponent(UUID().uuidString + "." + ext)
+        let destination = try libraryDirectory(for: profile).appendingPathComponent(UUID().uuidString + "." + ext)
         try FileManager.default.copyItem(at: source, to: destination)
         let added = Date()
         try FileManager.default.setAttributes([.creationDate: added, .modificationDate: added],
@@ -86,9 +81,9 @@ enum VideoLibrary {
         protect(destination)
     }
 
-    private static func moveIntoLibrary(_ source: URL) throws {
+    private static func moveIntoLibrary(_ source: URL, profile: ProfileID) throws {
         let ext = source.pathExtension.isEmpty ? "dat" : source.pathExtension
-        let destination = try libraryDirectory().appendingPathComponent(UUID().uuidString + "." + ext)
+        let destination = try libraryDirectory(for: profile).appendingPathComponent(UUID().uuidString + "." + ext)
         try FileManager.default.moveItem(at: source, to: destination)
         let added = Date()
         try FileManager.default.setAttributes([.creationDate: added, .modificationDate: added],
@@ -97,11 +92,13 @@ enum VideoLibrary {
     }
 
     static func prepareStorage() {
-        _ = try? libraryDirectory()
+        for profile in ProfileID.allCases {
+            _ = try? libraryDirectory(for: profile)
+        }
     }
 
-    static func save(_ source: URL) throws {
-        let destination = try libraryDirectory().appendingPathComponent(source.lastPathComponent)
+    static func save(_ source: URL, to profile: ProfileID) throws {
+        let destination = try libraryDirectory(for: profile).appendingPathComponent(source.lastPathComponent)
         if FileManager.default.fileExists(atPath: destination.path) {
             try FileManager.default.removeItem(at: destination)
         }
@@ -110,9 +107,9 @@ enum VideoLibrary {
         DispatchQueue.main.async { NotificationCenter.default.post(name: didChange, object: nil) }
     }
 
-    static func videos() throws -> [SavedMedia] {
+    static func videos(in profile: ProfileID) throws -> [SavedMedia] {
         return try FileManager.default.contentsOfDirectory(
-            at: libraryDirectory(),
+            at: libraryDirectory(for: profile),
             includingPropertiesForKeys: [.contentModificationDateKey, .creationDateKey, .isRegularFileKey, .fileSizeKey]
         )
         .compactMap { url -> SavedMedia? in
@@ -129,15 +126,15 @@ enum VideoLibrary {
         }
     }
 
-    static func importItem(from asset: PHAsset,
+    static func importItem(from asset: PHAsset, into profile: ProfileID,
                            reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
-        try await importResource(asset, reportProgress: reportProgress)
+        try await importResource(asset, into: profile, reportProgress: reportProgress)
     }
 
     /// Copies the stored Photos file. `.video` / `.photo` are that file.
     /// `.fullSizeVideo` and `.fullSizePhoto` are rendered renditions Photos makes by transcoding,
     /// and `requestAVAsset` often returns the same kind of playback proxy.
-    private static func importResource(_ asset: PHAsset,
+    private static func importResource(_ asset: PHAsset, into profile: ProfileID,
                                        reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
         let resources = PHAssetResource.assetResources(for: asset)
         let preferredTypes: [PHAssetResourceType] = asset.mediaType == .video
@@ -161,7 +158,7 @@ enum VideoLibrary {
                 do {
                     defer { try? FileManager.default.removeItem(at: staging) }
                     if let error { throw error }
-                    try moveIntoLibrary(staging)
+                    try moveIntoLibrary(staging, profile: profile)
                     progress.completedUnitCount = 1000
                     continuation.resume()
                 } catch { continuation.resume(throwing: error) }
@@ -171,13 +168,13 @@ enum VideoLibrary {
 
     /// Copies a file the provider already has. Asking for a type that merely conforms
     /// makes Photos transcode: `public.mpeg-4` next to QuickTime, or JPEG next to HEIC.
-    static func importProvider(_ provider: NSItemProvider,
+    static func importProvider(_ provider: NSItemProvider, into profile: ProfileID,
                                reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
         let identifiers = Self.providerTypeIdentifiers(for: provider)
         var lastError: Error?
         for type in identifiers {
             do {
-                try await loadProvider(provider, type: type, reportProgress: reportProgress)
+                try await loadProvider(provider, type: type, profile: profile, reportProgress: reportProgress)
                 return
             } catch {
                 lastError = error
@@ -206,14 +203,14 @@ enum VideoLibrary {
         return registered
     }
 
-    private static func loadProvider(_ provider: NSItemProvider, type: String,
+    private static func loadProvider(_ provider: NSItemProvider, type: String, profile: ProfileID,
                                      reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let progress = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
                 do {
                     if let error { throw error }
                     guard let url else { throw CocoaError(.fileReadUnknown) }
-                    try copyProviderFile(url, accessingSecurityScope: true)
+                    try copyProviderFile(url, profile: profile, accessingSecurityScope: true)
                     continuation.resume()
                 } catch {
                     continuation.resume(throwing: error)
@@ -223,13 +220,13 @@ enum VideoLibrary {
         }
     }
 
-    private static func copyProviderFile(_ url: URL, accessingSecurityScope: Bool) throws {
+    private static func copyProviderFile(_ url: URL, profile: ProfileID, accessingSecurityScope: Bool) throws {
         let scoped = accessingSecurityScope && url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        try copyIntoLibrary(url)
+        try copyIntoLibrary(url, profile: profile)
     }
 
-    static func saveEditedVideo(source: URL, start: Double, end: Double, crop: CGRect?, muted: Bool,
+    static func saveEditedVideo(source: URL, profile: ProfileID, start: Double, end: Double, crop: CGRect?, muted: Bool,
                                 replacingOriginal: Bool = false,
                                 reportProgress: @escaping @Sendable (Double) -> Void) async throws {
         let asset = AVURLAsset(url: source)
@@ -285,7 +282,7 @@ enum VideoLibrary {
 
         let destination = try directory("RecordingStaging")
             .appendingPathComponent(".editing-\(UUID().uuidString).mp4")
-        let replacing = replacingOriginal && isLibraryFile(source)
+        let replacing = replacingOriginal && isLibraryFile(source, of: profile)
         guard let session = AVAssetExportSession(asset: composition,
                                                  presetName: AVAssetExportPresetHighestQuality)
         else { throw CocoaError(.fileWriteUnknown) }
@@ -328,18 +325,18 @@ enum VideoLibrary {
                 ofItemAtPath: source.path)
             ThumbnailCache.images.removeObject(forKey: source as NSURL)
         } else {
-            try moveIntoLibrary(destination)
+            try moveIntoLibrary(destination, profile: profile)
         }
         DispatchQueue.main.async { NotificationCenter.default.post(name: didChange, object: nil) }
     }
 
-    static func saveEditedPhoto(_ image: UIImage, replacing original: URL? = nil) throws {
+    static func saveEditedPhoto(_ image: UIImage, profile: ProfileID, replacing original: URL? = nil) throws {
         guard let data = image.jpegData(compressionQuality: 0.92) else { throw CocoaError(.fileWriteUnknown) }
         let staging = try directory("RecordingStaging")
             .appendingPathComponent(".editing-\(UUID().uuidString).jpg")
         try data.write(to: staging, options: .atomic)
         defer { try? FileManager.default.removeItem(at: staging) }
-        if let original, isLibraryFile(original) {
+        if let original, isLibraryFile(original, of: profile) {
             let added = Date()
             let values = try? original.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
             _ = try FileManager.default.replaceItemAt(original, withItemAt: staging)
@@ -349,7 +346,7 @@ enum VideoLibrary {
                 ofItemAtPath: original.path)
             ThumbnailCache.images.removeObject(forKey: original as NSURL)
         } else {
-            try moveIntoLibrary(staging)
+            try moveIntoLibrary(staging, profile: profile)
         }
         DispatchQueue.main.async { NotificationCenter.default.post(name: didChange, object: nil) }
     }

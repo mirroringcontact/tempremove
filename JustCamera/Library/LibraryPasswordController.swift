@@ -3,11 +3,14 @@ import UIKit
 final class LibraryPasswordController: UIViewController {
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
-    var onSubmit: ((LibraryUser) -> Void)?
+    var onSubmit: ((ProfileID) -> Void)?
     var onCancel: (() -> Void)?
     /// App entry has no way around the code. The library prompt can still be closed.
     var allowsCancel = true
+    private let access: AccessSession
     private var entry = ""
+    private var throttleTimer: Timer?
+    private let titleLabel = UILabel()
     private var didFinish = false
     private var isRejecting = false
     private var keypadReady = false
@@ -18,6 +21,17 @@ final class LibraryPasswordController: UIViewController {
     private let dots = (0..<4).map { _ in UIView() }
     private let prompt = UIStackView()
     private let keypad = UIStackView()
+
+    init(access: AccessSession) {
+        self.access = access
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init(access:)") }
+
+    deinit {
+        throttleTimer?.invalidate()
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -37,7 +51,7 @@ final class LibraryPasswordController: UIViewController {
         close.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(close)
 
-        let title = UILabel()
+        let title = titleLabel
         title.text = "Введите пароль"
         title.font = .preferredFont(forTextStyle: .headline)
         title.textColor = .white
@@ -66,6 +80,7 @@ final class LibraryPasswordController: UIViewController {
         view.addSubview(prompt)
 
         buildKeypad()
+        updateThrottle()
         keypad.translatesAutoresizingMaskIntoConstraints = false
         keypad.alpha = 0
         view.addSubview(keypad)
@@ -187,16 +202,42 @@ final class LibraryPasswordController: UIViewController {
     }
 
     private func append(_ digit: String) {
-        guard !didFinish, !isRejecting, entry.count < 4 else { return }
+        guard !didFinish, !isRejecting, entry.count < 4, access.retryDate() == nil else { return }
         entry.append(digit)
         updateDots()
         guard entry.count == 4 else { return }
-        if entry == "1301" {
-            dismissKeypad(user: .owner)
-        } else if entry == "7447" {
-            dismissKeypad(user: .guest)
-        } else {
-            rejectEntry()
+        let pin = entry
+        isRejecting = true
+        Task { [weak self] in
+            guard let self else { return }
+            let result = await access.submit(pin: pin)
+            isRejecting = false
+            switch result {
+            case .granted(let profile):
+                dismissKeypad(user: profile)
+            case .rejected:
+                rejectEntry()
+            case .throttled:
+                rejectEntry()
+                updateThrottle()
+            }
+        }
+    }
+
+    /// While wrong codes are throttled, the title counts down and the keypad ignores input.
+    private func updateThrottle() {
+        throttleTimer?.invalidate()
+        throttleTimer = nil
+        guard let until = access.retryDate() else {
+            titleLabel.text = "Введите пароль"
+            return
+        }
+        let seconds = Int(ceil(until.timeIntervalSinceNow))
+        titleLabel.text = seconds >= 60
+            ? "Повторите через \(Int(ceil(Double(seconds) / 60))) мин"
+            : "Повторите через \(max(1, seconds)) с"
+        throttleTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [weak self] _ in
+            DispatchQueue.main.async { self?.updateThrottle() }
         }
     }
 
@@ -237,7 +278,7 @@ final class LibraryPasswordController: UIViewController {
         }
     }
 
-    private func dismissKeypad(user: LibraryUser) {
+    private func dismissKeypad(user: ProfileID) {
         guard !didFinish else { return }
         didFinish = true
         UIView.animate(withDuration: 0.34, delay: 0.14, options: [.curveEaseIn]) {
@@ -247,13 +288,13 @@ final class LibraryPasswordController: UIViewController {
         }
     }
 
-    private func finish(user: LibraryUser?) {
+    private func finish(user: ProfileID?) {
         guard !didFinish else { return }
         didFinish = true
         close(user: user)
     }
 
-    private func close(user: LibraryUser?) {
+    private func close(user: ProfileID?) {
         let submit = onSubmit
         let cancel = onCancel
         if let user {

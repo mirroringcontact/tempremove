@@ -10,15 +10,3 @@ struct SavedMedia: Sendable {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .movie) == true
     }
 }
-
-enum LibraryUser {
-    case owner
-    case guest
-
-    var storageName: String {
-        switch self {
-        case .owner: return "owner"
-        case .guest: return "guest"
-        }
-    }
-}
