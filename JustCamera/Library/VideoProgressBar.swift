@@ -1,6 +1,33 @@
 import AVFoundation
 import UIKit
 
+/// A slider that jumps to the finger wherever the track is touched, not only on the thumb,
+/// and follows it while dragging.
+private final class ScrubSlider: UISlider {
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        moveValue(to: touch)
+        return true
+    }
+
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        moveValue(to: touch)
+        return true
+    }
+
+    /// The bar is thin; the whole height of the panel around it takes touches.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -8, dy: -22).contains(point)
+    }
+
+    private func moveValue(to touch: UITouch) {
+        let track = trackRect(forBounds: bounds)
+        guard track.width > 0 else { return }
+        let fraction = min(max((touch.location(in: self).x - track.minX) / track.width, 0), 1)
+        setValue(minimumValue + Float(fraction) * (maximumValue - minimumValue), animated: false)
+        sendActions(for: .valueChanged)
+    }
+}
+
 /// Play, progress and sound for the video on screen in the media viewer.
 final class VideoProgressBar: UIView {
     static let height: CGFloat = 56
@@ -10,7 +37,7 @@ final class VideoProgressBar: UIView {
     private let glass = UIVisualEffectView(effect: UIGlassEffect())
     private let playButton = UIButton()
     private let muteButton = UIButton()
-    private let slider = UISlider()
+    private let slider = ScrubSlider()
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
@@ -122,6 +149,7 @@ final class VideoProgressBar: UIView {
     }
 
     @objc private func scrubChanged() {
+        if !isScrubbing { scrubBegan() }
         seek(precise: false)
     }
 
