@@ -12,6 +12,14 @@ extension VideoLibraryViewController {
         guard !isPerformingAction, !model.selection.isEmpty else { return }
         ButtonHaptics.shared.play()
         let urls = model.selectedURLs
+        let isVideo = urls.count == 1 && videos.first { $0.url == urls[0] }?.isVideo == true
+        showAppOverlay(HiddenAlbumConfirmation.make(fileCount: urls.count, isVideo: isVideo) { [weak self] in
+            self?.saveToHiddenAlbum(urls)
+        })
+    }
+
+    func saveToHiddenAlbum(_ urls: [URL]) {
+        guard !isPerformingAction else { return }
         isPerformingAction = true
         actionStatus = "Сохранение…"
         updateSelectionControls()

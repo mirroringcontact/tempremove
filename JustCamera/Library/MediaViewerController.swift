@@ -247,8 +247,16 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
     }
 
     private func saveToHiddenAlbum() {
-        guard actionTask == nil, let url = currentPage?.url else { return }
+        guard actionTask == nil, let page = currentPage else { return }
         ButtonHaptics.shared.play()
+        let url = page.url
+        showAppOverlay(HiddenAlbumConfirmation.make(fileCount: 1, isVideo: page.isVideo) { [weak self] in
+            self?.save(toHiddenAlbum: url)
+        })
+    }
+
+    private func save(toHiddenAlbum url: URL) {
+        guard actionTask == nil else { return }
         actionTask = Task { [weak self, media] in
             let text: String
             do {

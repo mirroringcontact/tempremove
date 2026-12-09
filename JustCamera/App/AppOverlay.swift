@@ -30,6 +30,8 @@ final class AppAlertController: UIViewController {
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     private let message: String?
     private var actions: [AppAlertAction] = []
+    /// Shown above the text, for alerts that need a picture. Set before the alert is shown.
+    var accessoryView: UIView?
 
     init(title: String?, message: String?) {
         self.message = message
@@ -54,6 +56,7 @@ final class AppAlertController: UIViewController {
         stack.spacing = 16
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.contentView.addSubview(stack)
+        if let accessoryView { stack.addArrangedSubview(accessoryView) }
         for text in [title, message].compactMap({ $0 }) {
             let label = UILabel()
             label.text = text
