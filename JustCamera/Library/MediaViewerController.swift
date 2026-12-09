@@ -96,6 +96,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         topBar.shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .touchUpInside)
         topBar.saveButton.addAction(UIAction { [weak self] _ in self?.saveToHiddenAlbum() }, for: .touchUpInside)
         topBar.editButton.addAction(UIAction { [weak self] _ in self?.edit() }, for: .touchUpInside)
+        topBar.infoButton.addAction(UIAction { [weak self] _ in self?.showInfo() }, for: .touchUpInside)
         topBar.rotateButton.addAction(UIAction { [weak self] _ in
             ButtonHaptics.shared.play()
             self?.currentPage?.rotate()
@@ -268,6 +269,22 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
             guard let self, !Task.isCancelled else { return }
             actionTask = nil
             showResult(text)
+        }
+    }
+
+    private func showInfo() {
+        guard let page = currentPage else { return }
+        ButtonHaptics.shared.play()
+        let url = page.url
+        let isVideo = page.isVideo
+        Task { [weak self] in
+            let info = await MediaFileInfo.load(url, isVideo: isVideo)
+            guard let self, currentPage?.url == url else { return }
+            let alert = AppAlertController(title: "Информация", message: info.lines.joined(separator: "\n"))
+            alert.addAction(AppAlertAction(title: "OK", style: .default) { _ in
+                ButtonHaptics.shared.play()
+            })
+            showAppOverlay(alert)
         }
     }
 

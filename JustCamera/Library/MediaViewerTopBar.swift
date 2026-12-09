@@ -8,6 +8,7 @@ final class MediaViewerTopBar: UIView {
     let shareButton = MediaViewerTopBar.iconButton("square.and.arrow.up", label: "Поделиться")
     let saveButton = MediaViewerTopBar.iconButton("square.and.arrow.down", label: "Сохранить в скрытый альбом Фото")
     let editButton = MediaViewerTopBar.iconButton("slider.horizontal.3", label: "Редактировать")
+    let infoButton = MediaViewerTopBar.iconButton("info.circle", label: "Информация о файле")
     let rotateButton = MediaViewerTopBar.iconButton("rotate.right", label: "Повернуть")
     let deleteButton = MediaViewerTopBar.iconButton("trash", label: "Удалить")
     private let dateLabel = UILabel()
@@ -42,7 +43,7 @@ final class MediaViewerTopBar: UIView {
         saveButton.addHiddenAlbumBadge()
 
         let left = Self.group([shareButton, saveButton])
-        let right = Self.group([editButton, rotateButton, deleteButton])
+        let right = Self.group([editButton, infoButton, rotateButton, deleteButton])
         let datePill = makeDatePill()
         for item in [backButton, left, datePill, right] { addSubview(item) }
 
