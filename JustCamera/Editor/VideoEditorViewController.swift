@@ -15,6 +15,7 @@ final class VideoEditorViewController: UIViewController {
     private let player = AVPlayer()
     private var timeObserver: Any?
     private var sizeObservation: NSKeyValueObservation?
+    private var playbackObservation: NSKeyValueObservation?
     private var duration: Double = 0
     private var trimStart: Double = 0
     private var trimEnd: Double = 0
@@ -121,15 +122,15 @@ final class VideoEditorViewController: UIViewController {
         preview.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(preview)
 
-        var playConfiguration = UIButton.Configuration.glass()
-        playConfiguration.image = UIImage(systemName: "pause.fill")
-        playConfiguration.cornerStyle = .capsule
+        // Play/pause sits in its own segment at the left of the frame strip, like Photos.
+        var playConfiguration = UIButton.Configuration.plain()
+        playConfiguration.image = UIImage(systemName: "play.fill",
+                                          withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold))
         playConfiguration.baseForegroundColor = .white
         playButton.configuration = playConfiguration
-        playButton.accessibilityLabel = "Пауза"
+        playButton.accessibilityLabel = "Играть"
         playButton.addAction(UIAction { [weak self] _ in self?.togglePlay() }, for: .touchUpInside)
         playButton.translatesAutoresizingMaskIntoConstraints = false
-        preview.addSubview(playButton)
 
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         timeLabel.textColor = .white
@@ -165,7 +166,32 @@ final class VideoEditorViewController: UIViewController {
         trimControl.onSeek = { [weak self] time in self?.seek(to: time) }
         trimContainer.axis = .vertical
         trimContainer.spacing = 6
-        trimContainer.addArrangedSubview(trimControl)
+        let trimRow = UIView()
+        trimRow.backgroundColor = UIColor(white: 0.17, alpha: 1)
+        trimRow.layer.cornerRadius = 8
+        trimRow.layer.cornerCurve = .continuous
+        trimRow.clipsToBounds = true
+        let playDivider = UIView()
+        playDivider.backgroundColor = .black
+        playDivider.translatesAutoresizingMaskIntoConstraints = false
+        for subview in [playButton, playDivider, trimControl] {
+            trimRow.addSubview(subview)
+        }
+        NSLayoutConstraint.activate([
+            playButton.leadingAnchor.constraint(equalTo: trimRow.leadingAnchor),
+            playButton.topAnchor.constraint(equalTo: trimRow.topAnchor),
+            playButton.bottomAnchor.constraint(equalTo: trimRow.bottomAnchor),
+            playButton.widthAnchor.constraint(equalToConstant: 44),
+            playDivider.leadingAnchor.constraint(equalTo: playButton.trailingAnchor),
+            playDivider.topAnchor.constraint(equalTo: trimRow.topAnchor),
+            playDivider.bottomAnchor.constraint(equalTo: trimRow.bottomAnchor),
+            playDivider.widthAnchor.constraint(equalToConstant: 2),
+            trimControl.leadingAnchor.constraint(equalTo: playDivider.trailingAnchor),
+            trimControl.trailingAnchor.constraint(equalTo: trimRow.trailingAnchor),
+            trimControl.topAnchor.constraint(equalTo: trimRow.topAnchor),
+            trimControl.bottomAnchor.constraint(equalTo: trimRow.bottomAnchor)
+        ])
+        trimContainer.addArrangedSubview(trimRow)
         trimContainer.addArrangedSubview(rangeLabel)
 
         aspectControl.selectedSegmentIndex = 0
@@ -274,12 +300,8 @@ final class VideoEditorViewController: UIViewController {
             toolbar.bottomAnchor.constraint(equalTo: bottomPanel.safeAreaLayoutGuide.bottomAnchor, constant: -4),
             toolbar.heightAnchor.constraint(equalToConstant: 54),
 
-            playButton.leadingAnchor.constraint(equalTo: preview.leadingAnchor, constant: 12),
-            playButton.bottomAnchor.constraint(equalTo: preview.bottomAnchor, constant: -12),
-            playButton.widthAnchor.constraint(equalToConstant: 44),
-            playButton.heightAnchor.constraint(equalToConstant: 44),
             timeLabel.trailingAnchor.constraint(equalTo: preview.trailingAnchor, constant: -12),
-            timeLabel.centerYAnchor.constraint(equalTo: playButton.centerYAnchor),
+            timeLabel.bottomAnchor.constraint(equalTo: preview.bottomAnchor, constant: -12),
 
             savingOverlay.topAnchor.constraint(equalTo: view.topAnchor),
             savingOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
@@ -341,6 +363,10 @@ final class VideoEditorViewController: UIViewController {
                 self.cropOverlay.aspectRatio = self.displaySize.width / self.displaySize.height
                 self.view.setNeedsLayout()
             }
+        }
+        // Keeps the icon true to the player, also when scrubbing or the app pauses it.
+        playbackObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.updatePlayButton() }
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600),
                                                       queue: .main) { [weak self] time in
@@ -431,7 +457,8 @@ final class VideoEditorViewController: UIViewController {
 
     private func updatePlayButton() {
         let playing = player.rate != 0
-        playButton.configuration?.image = UIImage(systemName: playing ? "pause.fill" : "play.fill")
+        playButton.configuration?.image = UIImage(systemName: playing ? "pause.fill" : "play.fill",
+                                                  withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold))
         playButton.accessibilityLabel = playing ? "Пауза" : "Играть"
     }
 
