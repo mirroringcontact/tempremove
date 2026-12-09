@@ -20,9 +20,13 @@ extension MediaViewerController: PHPickerViewControllerDelegate {
 
     func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
         (UIApplication.shared.delegate as? AppDelegate)?.setPortraitAllowed(false)
-        dismiss(animated: true)
-        guard let result = results.first, let original = currentPage?.url else { return }
-        confirmReplacement(of: original, with: result)
+        let original = currentPage?.url
+        // The confirmation goes on screen only after the picker is gone: an overlay added while it
+        // is still dismissing stays hidden behind it.
+        dismiss(animated: true) { [weak self] in
+            guard let self, let result = results.first, let original = original ?? currentPage?.url else { return }
+            confirmReplacement(of: original, with: result)
+        }
     }
 
     private func confirmReplacement(of original: URL, with result: PHPickerResult) {
