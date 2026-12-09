@@ -7,6 +7,7 @@ final class PhotoViewController: UIViewController, UIScrollViewDelegate {
     /// Set by the library before the viewer is shown.
     var media: MediaStore!
     var display: ExternalDisplayService!
+    var edits: EditService!
     var isReadyToPage: Bool { scrollView.zoomScale <= 1.01 }
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
@@ -94,6 +95,19 @@ final class PhotoViewController: UIViewController, UIScrollViewDelegate {
         scrollView.isScrollEnabled = false
     }
 
+    var displayedURL: URL { currentURL }
+
+    /// Shows the file at `url` again after an edit replaced its content.
+    func reloadImage(from url: URL) {
+        imageTask?.cancel()
+        currentURL = url
+        imageTask = Task { [weak self] in
+            let image = await Task.detached { MediaImage.load(url, maximumDimension: 4096) }.value
+            guard !Task.isCancelled, let self, let image else { return }
+            showPagedImage(image, url: url)
+        }
+    }
+
     func showPagedImage(_ image: UIImage, url: URL) {
         imageTask?.cancel()
         currentURL = url
@@ -168,7 +182,7 @@ final class PhotoViewController: UIViewController, UIScrollViewDelegate {
         editButton.addAction(UIAction { [weak self] _ in
             ButtonHaptics.shared.play()
             guard let self else { return }
-            showAppOverlay(PhotoEditorViewController(url: currentURL, media: media))
+            showAppOverlay(PhotoEditorViewController(url: currentURL, media: media, edits: edits))
         }, for: .touchUpInside)
 
         view.addSubview(closeButton)

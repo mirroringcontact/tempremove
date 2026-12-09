@@ -10,6 +10,7 @@ final class VideoEditorViewController: UIViewController {
     /// The profile that owns the source file, captured when the editor opens.
     private let profile: ProfileID?
     private let media: MediaStore
+    private let edits: EditService
     private let asset: AVURLAsset
     private let player = AVPlayer()
     private var timeObserver: Any?
@@ -38,15 +39,16 @@ final class VideoEditorViewController: UIViewController {
     private let savingOverlay = UIView()
     private let savingLabel = UILabel()
 
-    init(url: URL, media: MediaStore) {
+    init(url: URL, media: MediaStore, edits: EditService) {
         sourceURL = url
         self.media = media
+        self.edits = edits
         profile = media.profile(owning: url)
         asset = AVURLAsset(url: url)
         super.init(nibName: nil, bundle: nil)
     }
 
-    required init?(coder: NSCoder) { fatalError("Use init(url:media:)") }
+    required init?(coder: NSCoder) { fatalError("Use init(url:media:edits:)") }
 
     deinit {
         exportTask?.cancel()
@@ -231,7 +233,14 @@ final class VideoEditorViewController: UIViewController {
         savingLabel.text = "Сохранение видео…"
         savingLabel.textColor = .white
         savingLabel.font = .preferredFont(forTextStyle: .headline)
-        let savingStack = UIStackView(arrangedSubviews: [spinner, savingLabel])
+        var cancelConfiguration = UIButton.Configuration.glass()
+        cancelConfiguration.title = "Отменить"
+        cancelConfiguration.baseForegroundColor = .white
+        let cancelSaving = UIButton(configuration: cancelConfiguration, primaryAction: UIAction { [weak self] _ in
+            ButtonHaptics.shared.play()
+            self?.exportTask?.cancel()
+        })
+        let savingStack = UIStackView(arrangedSubviews: [spinner, savingLabel, cancelSaving])
         savingStack.axis = .vertical
         savingStack.alignment = .center
         savingStack.spacing = 12
@@ -498,13 +507,13 @@ final class VideoEditorViewController: UIViewController {
         let muted = !soundSwitch.isOn
         let url = sourceURL
         let profile = profile
-        let media = media
+        let edits = edits
+        let edit = EditService.VideoEdit(start: start, end: end, crop: fullCrop ? nil : crop, muted: muted)
         exportTask = Task { [weak self] in
             do {
                 guard let profile else { throw CocoaError(.fileReadUnknown) }
-                try await media.saveEditedVideo(source: url, profile: profile, start: start, end: end,
-                                                       crop: fullCrop ? nil : crop, muted: muted,
-                                                       replacingOriginal: replacingOriginal) { progress in
+                try await edits.saveVideo(source: url, edit: edit, profile: profile,
+                                          replacingOriginal: replacingOriginal) { progress in
                     DispatchQueue.main.async {
                         self?.savingLabel.text = "Сохранение видео… \(Int(progress * 100))%"
                     }
@@ -513,9 +522,15 @@ final class VideoEditorViewController: UIViewController {
                 isExporting = false
                 ButtonHaptics.shared.play()
                 closeAppOverlay()
+            } catch is CancellationError {
+                guard let self else { return }
+                isExporting = false
+                exportTask = nil
+                savingOverlay.isHidden = true
             } catch {
                 guard let self else { return }
                 isExporting = false
+                exportTask = nil
                 savingOverlay.isHidden = true
                 showMessage("Не удалось сохранить видео.\n" + error.localizedDescription)
             }

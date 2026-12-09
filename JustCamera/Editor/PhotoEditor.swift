@@ -9,6 +9,7 @@ final class PhotoEditorViewController: UIViewController {
     /// The profile that owns the source file, captured when the editor opens.
     private let profile: ProfileID?
     private let media: MediaStore
+    private let edits: EditService
     private var sourceImage: UIImage?
     private var quarterTurns = 0
     private var mode: Mode = .crop
@@ -26,14 +27,15 @@ final class PhotoEditorViewController: UIViewController {
     private let doneButton = UIButton(type: .system)
     private let savingOverlay = UIView()
 
-    init(url: URL, media: MediaStore) {
+    init(url: URL, media: MediaStore, edits: EditService) {
         sourceURL = url
         self.media = media
+        self.edits = edits
         profile = media.profile(owning: url)
         super.init(nibName: nil, bundle: nil)
     }
 
-    required init?(coder: NSCoder) { fatalError("Use init(url:media:)") }
+    required init?(coder: NSCoder) { fatalError("Use init(url:media:edits:)") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -314,16 +316,9 @@ final class PhotoEditorViewController: UIViewController {
         }
     }
 
-    private func renderedImage() -> UIImage? {
-        guard let sourceImage else { return nil }
-        let rotatedImage = Self.rotated(sourceImage, quarters: quarterTurns)
-        let crop = cropOverlay.normalizedCrop()
-        let fullCrop = crop.minX < 0.001 && crop.minY < 0.001 && crop.width > 0.999 && crop.height > 0.999
-        guard !fullCrop, let cg = rotatedImage.cgImage else { return rotatedImage }
-        let pixels = CGRect(x: crop.minX * CGFloat(cg.width), y: crop.minY * CGFloat(cg.height),
-                            width: crop.width * CGFloat(cg.width), height: crop.height * CGFloat(cg.height))
-        guard pixels.width > 1, pixels.height > 1, let cropped = cg.cropping(to: pixels) else { return rotatedImage }
-        return UIImage(cgImage: cropped, scale: rotatedImage.scale, orientation: .up)
+    /// The edit as drawn on screen; `EditService` applies it to the full-resolution original.
+    private var currentEdit: PhotoEdit {
+        PhotoEdit(quarterTurns: quarterTurns, crop: cropOverlay.normalizedCrop())
     }
 
     // MARK: - Saving
@@ -351,14 +346,12 @@ final class PhotoEditorViewController: UIViewController {
         guard !isSaving, sourceImage != nil else { return }
         isSaving = true
         savingOverlay.isHidden = false
-        saveTask = Task { [weak self, sourceURL, profile, media] in
-            let image = self?.renderedImage()
+        let edit = currentEdit
+        saveTask = Task { [weak self, sourceURL, profile, edits] in
             do {
-                guard let image, let profile else { throw CocoaError(.fileReadUnknown) }
-                try await Task.detached {
-                    try media.saveEditedPhoto(image, profile: profile,
-                                                     replacing: replacingOriginal ? sourceURL : nil)
-                }.value
+                guard let profile else { throw CocoaError(.fileReadUnknown) }
+                try await edits.savePhoto(source: sourceURL, edit: edit, profile: profile,
+                                          replacingOriginal: replacingOriginal)
                 guard let self else { return }
                 isSaving = false
                 ButtonHaptics.shared.play()
@@ -367,6 +360,7 @@ final class PhotoEditorViewController: UIViewController {
                 guard let self else { return }
                 isSaving = false
                 savingOverlay.isHidden = true
+                guard !(error is CancellationError) else { return }
                 showMessage("Не удалось сохранить фото.\n" + error.localizedDescription)
             }
         }

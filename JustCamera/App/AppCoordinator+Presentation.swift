@@ -30,7 +30,8 @@ extension AppCoordinator {
         guard route == .camera, libraryController == nil, !isTransitioning, overlays.isEmpty,
               let profile = access.currentProfile, let host, let window = host.view.window else { return }
         apply(.openLibrary)
-        let library = VideoLibraryViewController(profile: profile, media: environment.media, display: display)
+        let library = VideoLibraryViewController(profile: profile, media: environment.media,
+                                                 display: display, edits: environment.edits)
         library.appCoordinator = self
         library.onClose = { [weak self] in self?.closeLibrary() }
         libraryController = library

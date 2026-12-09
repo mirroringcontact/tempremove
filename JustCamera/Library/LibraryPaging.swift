@@ -21,9 +21,14 @@ extension VideoLibraryViewController {
         return false
     }
 
+    /// The file `delta` places away from the one on screen, looked up by identity in the current list.
+    func neighbor(_ delta: Int) -> SavedMedia? {
+        guard let playbackURL else { return nil }
+        return model.neighbor(of: playbackURL, delta: delta)
+    }
+
     func canStep(_ delta: Int) -> Bool {
-        guard let playbackIndex else { return false }
-        return videos.indices.contains(playbackIndex + delta)
+        neighbor(delta) != nil
     }
 
     @objc func page(_ gesture: UIPanGestureRecognizer) {
@@ -96,9 +101,7 @@ extension VideoLibraryViewController {
         pagePreviewObservation = nil
         pagePreview?.removeFromSuperview()
         pagePreview = nil
-        guard let container = host.superview, let playbackIndex,
-              videos.indices.contains(playbackIndex + delta) else { return }
-        let item = videos[playbackIndex + delta]
+        guard let container = host.superview, let item = neighbor(delta) else { return }
         let preview = UIImageView()
         preview.backgroundColor = .black
         preview.contentMode = .scaleAspectFit
@@ -169,7 +172,7 @@ extension VideoLibraryViewController {
         pageLoadID += 1
         let load = pageLoadID
         ButtonHaptics.shared.play()
-        resolveNeighbor(delta: delta) { [weak self] url, isVideo, index in
+        resolveNeighbor(delta: delta) { [weak self] url, isVideo in
             guard let self, self.pageLoadID == load else { return }
             guard let url else {
                 self.snapBackPage(host: host)
@@ -191,10 +194,10 @@ extension VideoLibraryViewController {
                 let sameViewer = (isVideo && host === self.videoViewer?.view)
                     || (!isVideo && host === self.photoViewer?.view)
                 if sameViewer {
-                    self.showPagedItem(url, isVideo: isVideo, index: index, host: host)
+                    self.showPagedItem(url, isVideo: isVideo, host: host)
                     host.transform = .identity
                 } else {
-                    self.presentPagedViewer(url, isVideo: isVideo, index: index, enterX: 0)
+                    self.presentPagedViewer(url, isVideo: isVideo, enterX: 0)
                 }
                 self.keepPagePreviewUntilReady(isVideo: isVideo)
                 self.isPaging = false
@@ -202,23 +205,21 @@ extension VideoLibraryViewController {
         }
     }
 
-    func resolveNeighbor(delta: Int, completion: @escaping (URL?, Bool, Int) -> Void) {
-        guard let playbackIndex, canStep(delta) else {
-            completion(nil, false, 0)
+    func resolveNeighbor(delta: Int, completion: @escaping (URL?, Bool) -> Void) {
+        guard let item = neighbor(delta) else {
+            completion(nil, false)
             return
         }
-        let next = playbackIndex + delta
-        let item = videos[next]
-        finishResolvingVideo(item.url, isVideo: item.isVideo, index: next, completion: completion)
+        finishResolvingVideo(item.url, isVideo: item.isVideo, completion: completion)
     }
 
-    func finishResolvingVideo(_ url: URL, isVideo: Bool, index: Int, completion: @escaping (URL?, Bool, Int) -> Void) {
+    func finishResolvingVideo(_ url: URL, isVideo: Bool, completion: @escaping (URL?, Bool) -> Void) {
         guard isVideo, loopingPlayer == nil else {
-            completion(url, isVideo, index)
+            completion(url, isVideo)
             return
         }
         guard let camera = appCoordinator else {
-            completion(nil, true, index)
+            completion(nil, true)
             return
         }
         playbackCoordinator = camera
@@ -226,34 +227,20 @@ extension VideoLibraryViewController {
             guard let self else { return }
             if error != nil {
                 if self.loopingPlayer == nil { self.playbackCoordinator = nil }
-                completion(nil, true, index)
+                completion(nil, true)
                 return
             }
-            completion(url, true, index)
+            completion(url, true)
         }
     }
 
-    func showPagedItem(_ url: URL, isVideo: Bool, index: Int, host: UIView) {
-        playbackIndex = index
+    func showPagedItem(_ url: URL, isVideo: Bool, host: UIView) {
+        playbackURL = url
         if isVideo {
             let item = AVPlayerItem(url: url)
             loopingPlayer?.replaceCurrentItem(with: item)
-            if let observer = playbackEndObserver {
-                NotificationCenter.default.removeObserver(observer)
-                playbackEndObserver = nil
-            }
             if let player = loopingPlayer {
-                playbackEndObserver = NotificationCenter.default.addObserver(
-                    forName: AVPlayerItem.didPlayToEndTimeNotification, object: player.currentItem, queue: .main
-                ) { [weak self, weak player] _ in
-                    guard let self, let player, self.loopingPlayer === player else { return }
-                    player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
-                        DispatchQueue.main.async {
-                            guard finished, let self, let player, self.loopingPlayer === player else { return }
-                            player.play()
-                        }
-                    }
-                }
+                observeLoopEnd(of: player)
                 display.showVideo(player)
             }
             videoViewer?.showPagedVideo()
@@ -262,55 +249,26 @@ extension VideoLibraryViewController {
         }
     }
 
-    func presentPagedViewer(_ url: URL, isVideo: Bool, index: Int, enterX: CGFloat) {
-        playbackIndex = index
-        keepPlaybackIndex = true
+    func presentPagedViewer(_ url: URL, isVideo: Bool, enterX: CGFloat) {
+        playbackURL = url
+        keepPlaybackURL = true
+        defer { keepPlaybackURL = false }
         if isVideo {
             photoViewer?.closeAppOverlay(animated: false)
             photoViewer = nil
-            guard let camera = playbackCoordinator ?? appCoordinator else {
-                keepPlaybackIndex = false
-                return
-            }
+            guard let camera = playbackCoordinator ?? appCoordinator else { return }
             playbackCoordinator = camera
-            let controller = LibraryPlayerViewController()
-            controller.media = media
-            controller.display = display
-            videoViewer = controller
-            let player = AVPlayer(url: url)
-            player.allowsExternalPlayback = true
-            player.usesExternalPlaybackWhileExternalScreenIsActive = false
-            player.externalPlaybackVideoGravity = .resizeAspect
-            player.actionAtItemEnd = .none
-            loopingPlayer = player
-            if let playbackEndObserver { NotificationCenter.default.removeObserver(playbackEndObserver) }
-            playbackEndObserver = NotificationCenter.default.addObserver(
-                forName: AVPlayerItem.didPlayToEndTimeNotification, object: player.currentItem, queue: .main
-            ) { [weak self, weak player] _ in
-                guard let self, let player, self.loopingPlayer === player else { return }
-                player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self, weak player] finished in
-                    DispatchQueue.main.async {
-                        guard finished, let self, let player, self.loopingPlayer === player else { return }
-                        player.play()
-                    }
-                }
-            }
-            controller.player = player
-            controller.videoGravity = .resizeAspect
+            let (controller, _) = makeVideoViewer(url: url)
             if !camera.showLibraryVideo(controller, onClose: { [weak self] in self?.stopVideoPlayback() },
                                         animated: false, coveringOverlays: true) {
                 stopVideoPlayback()
-                keepPlaybackIndex = false
                 return
             }
             controller.view.transform = CGAffineTransform(translationX: enterX, y: 0)
             attachPaging(to: controller.view)
         } else {
             cameraCloseVideoForPaging()
-            let controller = PhotoViewController(url: url)
-            controller.media = media
-            controller.display = display
-            photoViewer = controller
+            let controller = makePhotoViewer(url: url)
             showAppOverlay(controller, animated: false)
             if let image = MediaImage.load(url, maximumDimension: 4096) {
                 controller.showPagedImage(image, url: url)
@@ -318,13 +276,12 @@ extension VideoLibraryViewController {
             controller.view.transform = CGAffineTransform(translationX: enterX, y: 0)
             attachPaging(to: controller.view)
         }
-        keepPlaybackIndex = false
     }
 
     func cameraCloseVideoForPaging() {
-        keepPlaybackIndex = true
+        keepPlaybackURL = true
         playbackCoordinator?.closeLibraryVideo(animated: false)
-        keepPlaybackIndex = false
+        keepPlaybackURL = false
     }
 
 }

@@ -5,6 +5,9 @@ import UIKit
 /// A change to one profile's files. Screens react only to their own profile.
 struct MediaChange: Sendable, Equatable {
     let profile: ProfileID
+    /// Originals whose content was replaced by an edit, mapped to the file that now holds it
+    /// (the same URL unless the file type changed). Screens showing them must reload.
+    var replaced: [URL: URL] = [:]
 }
 
 /// The private media library. Every call names the profile it works on.
@@ -33,8 +36,15 @@ protocol MediaStore: AnyObject, Sendable {
                         reportProgress: @escaping @Sendable (Progress) -> Void) async throws
     func exportToHiddenPhotos(_ urls: [URL]) async throws
 
-    func saveEditedVideo(source: URL, profile: ProfileID, start: Double, end: Double, crop: CGRect?,
-                         muted: Bool, replacingOriginal: Bool,
-                         reportProgress: @escaping @Sendable (Double) -> Void) async throws
-    func saveEditedPhoto(_ image: UIImage, profile: ProfileID, replacing original: URL?) throws
+    /// Whether `url` is a file directly in `profile`'s folder.
+    func isLibraryFile(_ url: URL, of profile: ProfileID) -> Bool
+    /// A new scratch file for an edit in progress. Not listed in any profile.
+    func editingURL(pathExtension: String) throws -> URL
+    /// Moves a finished edit into `profile` as a new file. Returns its library URL.
+    @discardableResult
+    func addEdited(_ url: URL, to profile: ProfileID) throws -> URL
+    /// Puts a finished edit in place of `original`, keeping its dates. When the edit's extension
+    /// differs, the file is renamed to match. Returns the URL that now holds the content.
+    @discardableResult
+    func replaceOriginal(_ original: URL, with edited: URL, profile: ProfileID) throws -> URL
 }

@@ -106,8 +106,8 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
         broadcaster.stream()
     }
 
-    func publishChange(for profile: ProfileID) {
-        broadcaster.publish(MediaChange(profile: profile))
+    func publishChange(for profile: ProfileID, replaced: [URL: URL] = [:]) {
+        broadcaster.publish(MediaChange(profile: profile, replaced: replaced))
     }
 
     func recordingURL(for profile: ProfileID) throws -> URL {
@@ -125,7 +125,8 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
     }
 
     /// Moves or copies a file into `profile`'s folder under a new name and stamps it as newly added.
-    func addToLibrary(_ source: URL, profile: ProfileID, copy: Bool) throws {
+    @discardableResult
+    func addToLibrary(_ source: URL, profile: ProfileID, copy: Bool) throws -> URL {
         let ext = source.pathExtension.isEmpty ? "dat" : source.pathExtension
         let destination = try libraryDirectory(for: profile).appendingPathComponent(UUID().uuidString + "." + ext)
         if copy {
@@ -138,6 +139,7 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
                                       ofItemAtPath: destination.path)
         protect(destination)
         publishChange(for: profile)
+        return destination
     }
 
     func items(in profile: ProfileID) throws -> [SavedMedia] {

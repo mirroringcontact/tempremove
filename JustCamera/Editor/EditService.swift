@@ -1,0 +1,86 @@
+import AVFoundation
+import Foundation
+import UniformTypeIdentifiers
+
+/// Saves photo and video edits. Work runs off the main thread and stops when the calling
+/// task is cancelled: a cancelled save leaves no file behind and never touches the original.
+final class EditService: Sendable {
+    let media: MediaStore
+
+    init(media: MediaStore) {
+        self.media = media
+    }
+
+    struct VideoEdit: Equatable, Sendable {
+        var start: Double
+        var end: Double
+        /// Normalized to the upright frame; nil keeps the whole frame.
+        var crop: CGRect?
+        var muted: Bool
+    }
+
+    // MARK: Photo
+
+    /// Renders `edit` of `source` at full resolution with its metadata, in the source's own
+    /// format when possible. Returns the library URL that holds the result.
+    @discardableResult
+    func savePhoto(source: URL, edit: PhotoEdit, profile: ProfileID, replacingOriginal: Bool) async throws -> URL {
+        let type = PhotoRenderer.outputType(forOriginal: source)
+        // Keep the original's spelling (".jpg" stays ".jpg", not ".jpeg") when the type is unchanged.
+        let ext = UTType(filenameExtension: source.pathExtension) == type
+            ? source.pathExtension
+            : (type.preferredFilenameExtension ?? "jpg")
+        let media = media
+        let destination = try media.editingURL(pathExtension: ext)
+        do {
+            try await Task.detached(priority: .userInitiated) {
+                try PhotoRenderer.renderFile(source: source, edit: edit, type: type, to: destination)
+            }.value
+            try Task.checkCancellation()
+            return try place(destination, source: source, profile: profile, replacingOriginal: replacingOriginal)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    // MARK: Video
+
+    /// Exports `edit` of `source` as an mp4. Cancelling the calling task cancels the export.
+    @discardableResult
+    func saveVideo(source: URL, edit: VideoEdit, profile: ProfileID, replacingOriginal: Bool,
+                   reportProgress: @escaping @Sendable (Double) -> Void) async throws -> URL {
+        let (composition, videoComposition) = try await VideoEditComposition.make(source: source, edit: edit)
+        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality)
+        else { throw CocoaError(.fileWriteUnknown) }
+        session.videoComposition = videoComposition
+        let destination = try media.editingURL(pathExtension: "mp4")
+        let progress = Task.detached {
+            for await state in session.states(updateInterval: 0.1) {
+                if case .exporting(let progress) = state {
+                    reportProgress(progress.fractionCompleted)
+                }
+            }
+        }
+        defer { progress.cancel() }
+        do {
+            try Task.checkCancellation()
+            try await session.export(to: destination, as: .mp4)
+            try Task.checkCancellation()
+            reportProgress(1)
+            return try place(destination, source: source, profile: profile, replacingOriginal: replacingOriginal)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+    }
+
+    // MARK: Placing
+
+    private func place(_ edited: URL, source: URL, profile: ProfileID, replacingOriginal: Bool) throws -> URL {
+        if replacingOriginal, media.isLibraryFile(source, of: profile) {
+            return try media.replaceOriginal(source, with: edited, profile: profile)
+        }
+        return try media.addEdited(edited, to: profile)
+    }
+}
