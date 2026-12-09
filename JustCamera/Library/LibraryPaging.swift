@@ -254,7 +254,7 @@ extension VideoLibraryViewController {
                         }
                     }
                 }
-                playbackCamera?.showLibraryVideoOnTV(player)
+                display.showVideo(player)
             }
             videoViewer?.showPagedVideo()
         } else if let image = MediaImage.load(url, maximumDimension: 4096) {
@@ -275,6 +275,7 @@ extension VideoLibraryViewController {
             playbackCamera = camera
             let controller = LibraryPlayerViewController()
             controller.media = media
+            controller.display = display
             videoViewer = controller
             let player = AVPlayer(url: url)
             player.allowsExternalPlayback = true
@@ -308,6 +309,7 @@ extension VideoLibraryViewController {
             cameraCloseVideoForPaging()
             let controller = PhotoViewController(url: url)
             controller.media = media
+            controller.display = display
             photoViewer = controller
             showAppOverlay(controller, animated: false)
             if let image = MediaImage.load(url, maximumDimension: 4096) {

@@ -8,6 +8,7 @@ final class AppEnvironment {
     let audio: AudioSessionService
     let capture: CaptureEngine
     let recorder: RecordingPipeline
+    let display = ExternalDisplayService()
 
     init(access: AccessSession, media: MediaStore, audio: AudioSessionService = .shared) {
         self.access = access

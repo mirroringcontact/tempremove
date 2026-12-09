@@ -10,6 +10,7 @@ private final class FittedVideoView: UIView {
 final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecognizerDelegate {
     /// Set by the library before the player is shown.
     var media: MediaStore!
+    var display: ExternalDisplayService!
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     var onClose: (() -> Void)?
@@ -302,9 +303,8 @@ final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecogn
         }
         CATransaction.commit()
         let viewport = (zoom <= 1.01 && pan == .zero) ? full : visibleNormalizedRect()
-        let camera = (UIApplication.shared.delegate as? AppDelegate)?.cameraController
-        camera?.updateLibraryVideoRotation(quarterTurns)
-        camera?.updateLibraryVideoViewport(viewport)
+        display?.updateVideoRotation(quarterTurns)
+        display?.updateViewport(viewport)
     }
 
     /// The player controller resets its own layer to the full view on every layout. A rotation

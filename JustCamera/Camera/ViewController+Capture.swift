@@ -14,6 +14,7 @@ extension ViewController {
     /// Hands the sample outputs to this controller and starts the camera. Results arrive in `captureStates`.
     func setupCaptureSession() {
         capture.isRecording = { [recorder] in recorder.isRecording }
+        frameSink = display.frames
         let states = capture.states
         captureStateTask = Task { [weak self] in
             for await state in states {
@@ -138,10 +139,7 @@ extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
 
         if output === capture.videoOutput {
-            if !tvShowsLibraryMedia, let renderer = tvRenderer {
-                if renderer.requiresFlushToResumeDecoding { renderer.flush() }
-                if renderer.isReadyForMoreMediaData { renderer.enqueue(sampleBuffer) }
-            }
+            frameSink.enqueue(sampleBuffer)
             recorder.appendVideo(sampleBuffer)
         } else if output === capture.audioOutput {
             recorder.appendAudio(sampleBuffer)

@@ -20,6 +20,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     let audioOutputQueue = DispatchQueue(label: "camera.audio.output.queue")
 
     var captureStateTask: Task<Void, Never>?
+    /// Set once before capture starts; read on videoOutputQueue.
+    nonisolated(unsafe) var frameSink = CameraFrameSink()
     var previewLayer: AVCaptureVideoPreviewLayer!
     var previewRotationCoordinator: AVCaptureDevice.RotationCoordinator?
     var previewRotationObservation: NSKeyValueObservation?
@@ -27,7 +29,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     var lastLandscapePreviewAngle: CGFloat = 0
 
     var tvRotationObservation: NSKeyValueObservation?
-    var displayRegistration: UISceneAccessoryRegistration?
     var libraryController: VideoLibraryViewController?
     /// Injected by SceneDelegate before the view loads.
     var environment: AppEnvironment!
@@ -39,17 +40,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     var videoController: AVPlayerViewController?
     var onVideoClosed: (() -> Void)?
     var isLibraryTransitioning = false
-    weak var tvSurface: CameraDisplayView?
-    var tvPhotoImage: UIImage?
-    var tvPhotoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
-    var tvVideoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
-    var tvVideoQuarterTurns = 0
-    weak var tvPlayer: AVPlayer?
-    var savedOverscan: UIScreen.OverscanCompensation?
-    // Accessed only on videoOutputQueue.
-    weak var tvRenderer: AVSampleBufferVideoRenderer?
-    // Accessed only on videoOutputQueue.
-    var tvShowsLibraryMedia = false
 
     var captureQuality: CaptureQuality = .uhd4K
     var qualityChangeID = 0
@@ -196,11 +186,11 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     func presentLibrary() {
         guard libraryController == nil, !isLibraryTransitioning, overlays.isEmpty,
               let profile = access.currentProfile, let window = view.window else { return }
-        let library = VideoLibraryViewController(profile: profile, media: environment.media)
+        let library = VideoLibraryViewController(profile: profile, media: environment.media, display: display)
         library.onClose = { [weak self] in self?.closeLibrary() }
         libraryController = library
         isLibraryTransitioning = true
-        displayRegistration?.isEnabled = false
+        display.setLibraryOpen(true)
         addChild(library)
         library.beginAppearanceTransition(true, animated: true)
         let screen = window.screen
@@ -248,7 +238,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             controller.removeFromParent()
             videoController = nil
             onVideoClosed = nil
-            clearLibraryMediaOnTV()
+            display.showCamera()
         }
 
         if let library = libraryController {
@@ -268,7 +258,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
         isLibraryTransitioning = false
         if overlays.isEmpty { view.accessibilityElements = nil }
-        displayRegistration?.isEnabled = true
+        display.setLibraryOpen(false)
         endLibraryPlayback()
         resumeCaptureSession()
         becomeFirstResponder()
@@ -290,7 +280,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             library.removeFromParent()
             self.libraryController = nil
             self.isLibraryTransitioning = false
-            self.displayRegistration?.isEnabled = true
+            self.display.setLibraryOpen(false)
             self.endLibraryPlayback()
             self.resumeCaptureSession()
             self.becomeFirstResponder()
@@ -373,7 +363,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             libraryPlayer.onClose = { [weak self] in self?.closeLibraryVideo() }
         }
         if let player = controller.player {
-            showLibraryVideoOnTV(player)
+            display.showVideo(player)
         }
         controller.view.layoutIfNeeded()
         let finish = {
@@ -408,7 +398,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             let onClose = self.onVideoClosed
             self.onVideoClosed = nil
             onClose?()
-            self.clearLibraryMediaOnTV()
+            self.display.showCamera()
             self.libraryController?.beginAppearanceTransition(true, animated: false)
             self.libraryController?.view.isHidden = false
             self.libraryController?.endAppearanceTransition()

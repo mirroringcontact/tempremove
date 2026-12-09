@@ -6,6 +6,7 @@ final class PhotoViewController: UIViewController, UIScrollViewDelegate {
     private var currentURL: URL
     /// Set by the library before the viewer is shown.
     var media: MediaStore!
+    var display: ExternalDisplayService!
     var isReadyToPage: Bool { scrollView.zoomScale <= 1.01 }
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
@@ -135,7 +136,7 @@ final class PhotoViewController: UIViewController, UIScrollViewDelegate {
             width: intersection.width / imageView.frame.width,
             height: intersection.height / imageView.frame.height
         )
-        (UIApplication.shared.delegate as? AppDelegate)?.cameraController?.updateLibraryPhotoViewport(normalized)
+        display?.updateViewport(normalized)
     }
 
     private func configureChrome() {
@@ -204,7 +205,7 @@ final class PhotoViewController: UIViewController, UIScrollViewDelegate {
         scrollView.setZoomScale(1, animated: false)
         view.setNeedsLayout()
         guard viewIfLoaded?.window != nil else { return }
-        (UIApplication.shared.delegate as? AppDelegate)?.cameraController?.showLibraryPhotoOnTV(shown)
+        display?.showPhoto(shown)
     }
 
     private static func rotated(_ image: UIImage, quarters: Int) -> UIImage {
@@ -281,6 +282,6 @@ final class PhotoViewController: UIViewController, UIScrollViewDelegate {
         super.viewDidDisappear(animated)
         hideChromeWork?.cancel()
         imageTask?.cancel()
-        (UIApplication.shared.delegate as? AppDelegate)?.cameraController?.clearLibraryMediaOnTV()
+        display?.showCamera()
     }
 }

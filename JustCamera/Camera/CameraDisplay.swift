@@ -6,7 +6,7 @@ final class CameraDisplayDelegate: UIResponder, UIWindowSceneDelegate {
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let scene = scene as? UIWindowScene,
-              let camera = (UIApplication.shared.delegate as? AppDelegate)?.cameraController else { return }
+              let display = (UIApplication.shared.delegate as? AppDelegate)?.environment.display else { return }
 
         let controller = UIViewController()
         let surface = CameraDisplayView()
@@ -14,12 +14,12 @@ final class CameraDisplayDelegate: UIResponder, UIWindowSceneDelegate {
         let window = UIWindow(windowScene: scene)
         window.rootViewController = controller
         self.window = window
-        camera.connectTVPreview(surface)
+        display.connect(surface)
         window.isHidden = false
     }
 
     func sceneDidDisconnect(_ scene: UIScene) {
-        (UIApplication.shared.delegate as? AppDelegate)?.cameraController?.disconnectTVPreview()
+        (UIApplication.shared.delegate as? AppDelegate)?.environment.display.disconnect()
         window = nil
     }
 }

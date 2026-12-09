@@ -11,6 +11,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     /// The profile this library shows. Fixed for the controller's lifetime.
     let profile: ProfileID
     let media: MediaStore
+    let display: ExternalDisplayService
     var changesTask: Task<Void, Never>?
     let collectionView: UICollectionView
     let header = UIStackView()
@@ -63,9 +64,10 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     var autoScrollTimer: Timer?
     lazy var selectionPan = UIPanGestureRecognizer(target: self, action: #selector(dragSelection(_:)))
 
-    init(profile: ProfileID, media: MediaStore) {
+    init(profile: ProfileID, media: MediaStore, display: ExternalDisplayService) {
         self.profile = profile
         self.media = media
+        self.display = display
         let layout = UICollectionViewFlowLayout()
         layout.minimumInteritemSpacing = 2
         layout.minimumLineSpacing = 2
@@ -73,7 +75,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         super.init(nibName: nil, bundle: nil)
     }
 
-    required init?(coder: NSCoder) { fatalError("Use init(profile:media:)") }
+    required init?(coder: NSCoder) { fatalError("Use init(profile:media:display:)") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -384,6 +386,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         playbackIndex = index
         let controller = PhotoViewController(url: url)
         controller.media = media
+        controller.display = display
         photoViewer = controller
         showAppOverlay(controller)
         attachPaging(to: controller.view)
@@ -396,6 +399,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         playbackIndex = index
         let controller = LibraryPlayerViewController()
         controller.media = media
+        controller.display = display
         videoViewer = controller
         let player = AVPlayer(url: video.url)
         player.allowsExternalPlayback = true
