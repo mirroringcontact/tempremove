@@ -128,8 +128,8 @@ final class RecordingPipeline: @unchecked Sendable {
         }
     }
 
-    /// The writer failed: the fragmented file still plays up to the last fragment, so keep it
-    /// in the recording's profile when it does, and delete it when it does not.
+    /// The writer failed: keep the file in the recording's profile if it still plays, delete it otherwise.
+    /// The mp4 is written in one piece, so a failed file usually does not play and is deleted.
     private func keepUntilFailure(_ recording: Recording, error: Error?,
                                   completion: @escaping @MainActor (Result<Outcome, Error>) -> Void) {
         let details = Self.details(of: error)

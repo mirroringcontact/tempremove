@@ -3,9 +3,6 @@ import CoreImage
 
 /// One `AVAssetWriter` with its inputs, configured the way every recording (and the prewarm) uses it.
 struct RecordingWriter {
-    /// A movie fragment is written this often, so a crash or kill loses at most this much video.
-    static let fragmentInterval = CMTime(seconds: 2, preferredTimescale: 600)
-
     let writer: AVAssetWriter
     let videoInput: AVAssetWriterInput
     let audioInput: AVAssetWriterInput
@@ -17,7 +14,6 @@ struct RecordingWriter {
                      previewAspect: CGFloat, rotationRadians: CGFloat) -> RecordingWriter? {
         do {
             let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
-            writer.movieFragmentInterval = fragmentInterval
 
             guard let format = CMSampleBufferGetFormatDescription(videoBuffer) else { return nil }
             let dimensions = CMVideoFormatDescriptionGetDimensions(format)

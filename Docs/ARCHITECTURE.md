@@ -67,7 +67,7 @@ SceneDelegate ─▶ AppCoordinator ─▶ экраны (камера, меди�
 3. `RecordingPipeline.start(profile:)` → `media.recordingURL(for:)` даёт файл
    `RecordingStaging/rec-<profile>-<UUID>.mp4`; создаётся `Recording(url, profile)`.
 4. Кадры с `videoOutputQueue` / `audioOutputQueue` → `appendVideo` / `appendAudio`; writer пишет
-   фрагментированный mp4 (`movieFragmentInterval` 2 с).
+   mp4 одним куском (без фрагментов): при падении во время записи файл теряется.
 5. `stop(save:)` → `media.saveRecording(url, to: recording.profile)` — в профиль, с которым запись началась,
    даже если приложение успело заблокироваться. Уход в фон останавливает и сохраняет запись.
 6. `MediaStore` публикует `MediaChange(profile:)`; сетка слушает `changes()` и реагирует только на свой профиль.
