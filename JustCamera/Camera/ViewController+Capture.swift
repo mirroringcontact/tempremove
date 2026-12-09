@@ -70,22 +70,63 @@ extension ViewController {
         port.portType == .bluetoothLE
     }
 
-    func prepareWriterToSaveVideoToDiskWithoutDelay() {
-        /*
-         Когда первый раз запускаешь запись в файл происходит пролагивание и первые пара секунд видео не записываются.
-         Поэтому со старта аплика запускают запись и тут же останавливаю чтобы следующий файл сразу записывался нормально
-         */
-        darkView.alpha = 0.8
-        let delay = DispatchTime.now() + .seconds(isDebuggerAttached() ? 2 : 0)
-        DispatchQueue.main.asyncAfter(deadline: delay) { // Можно убрать тут задержку, она нужна чтобы работало когда дебажишь
-            self.startRecording()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                self.stopRecording(isNeedToSaveToFile: false)
-                // Finishing the warm-up file must not keep the camera covered.
-                self.darkView.alpha = 0
-                self.isWarmingUp = false
+    /*
+     Первая запись в процессе лагала: первые секунды видео были одним застывшим кадром.
+     Причина в разовой инициализации при первом использовании: Core Image компилирует
+     Metal-шейдеры для поворота/масштаба кадра, VideoToolbox поднимает H.264-кодер 4K.
+     Пока это идёт, рендер кадра и isReadyForMoreMediaData тормозят, AVCaptureVideoDataOutput
+     выбрасывает опоздавшие кадры (alwaysDiscardsLateVideoFrames), и в файле остаётся дыра.
+     Раньше это лечилось видимой 2-секундной записью при старте. Теперь тот же путь
+     (тот же CIContext, те же настройки writer) один раз прогоняется в фоне во временный
+     файл на первом кадре камеры: без затемнения и без блокировки кнопки записи.
+     */
+    func prewarmRecordingPipeline(with sampleBuffer: CMSampleBuffer, previewAspect: CGFloat, rotationRadians: CGFloat) {
+        prewarmQueue.async { [self] in
+            guard let source = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("prewarm-" + UUID().uuidString + ".mp4")
+            guard let made = makeRecordingWriter(url: url, videoBuffer: sampleBuffer,
+                                                 previewAspect: previewAspect, rotationRadians: rotationRadians) else { return }
+            let started = Date()
+            made.writer.startWriting()
+            made.writer.startSession(atSourceTime: .zero)
+            made.audioInput.markAsFinished()
+            for index in 0..<10 {
+                guard made.writer.status == .writing,
+                      let pool = made.adaptor.pixelBufferPool else { break }
+                var destination: CVPixelBuffer?
+                guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &destination) == kCVReturnSuccess,
+                      let destination else { break }
+                renderRecordingFrame(source, into: destination, rotationRadians: rotationRadians)
+                let deadline = Date().addingTimeInterval(3)
+                while !made.videoInput.isReadyForMoreMediaData && Date() < deadline {
+                    usleep(10_000)
+                }
+                guard made.videoInput.isReadyForMoreMediaData else { break }
+                _ = made.adaptor.append(destination, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: 30))
+            }
+            made.videoInput.markAsFinished()
+            made.writer.finishWriting {
+                try? FileManager.default.removeItem(at: url)
+                #if DEBUG
+                print("Recording prewarm took \(String(format: "%.2f", Date().timeIntervalSince(started))) s")
+                #endif
             }
         }
+    }
+
+    func renderRecordingFrame(_ source: CVPixelBuffer, into destination: CVPixelBuffer, rotationRadians radians: CGFloat) {
+        let target = CGSize(width: CVPixelBufferGetWidth(destination), height: CVPixelBufferGetHeight(destination))
+        let image = CIImage(cvPixelBuffer: source)
+        let rotation = CGAffineTransform(rotationAngle: radians)
+        let required = CGRect(origin: .zero, size: target).applying(rotation.inverted()).size
+        let scale = max(required.width / image.extent.width, required.height / image.extent.height)
+        let transform = CGAffineTransform(translationX: target.width / 2, y: target.height / 2)
+            .rotated(by: radians)
+            .scaledBy(x: scale, y: scale)
+            .translatedBy(x: -image.extent.midX, y: -image.extent.midY)
+        let frame = image.transformed(by: transform).cropped(to: CGRect(origin: .zero, size: target))
+        recordingContext.render(frame, to: destination)
     }
 
     func setupCaptureSession() {
@@ -121,7 +162,6 @@ extension ViewController {
             } catch {
                 self.captureSession.commitConfiguration()
                 DispatchQueue.main.async {
-                    self.isWarmingUp = false
                     self.presentRecordingError(error)
                 }
                 return
@@ -144,7 +184,6 @@ extension ViewController {
             self.captureSession.startRunning()
             DispatchQueue.main.async {
                 if !self.captureSession.isRunning {
-                    self.isWarmingUp = false
                     self.presentRecordingError(NSError(domain: "Camera", code: -3,
                         userInfo: [NSLocalizedDescriptionKey: "Не удалось запустить камеру. Проверьте разрешения камеры и микрофона в настройках iPhone."]))
                 }
@@ -363,7 +402,9 @@ extension ViewController {
     func startRecording() {
         do {
             let url = try VideoLibrary.recordingURL()
-            writerQueue.sync {
+            // async: the main thread must not wait for writerQueue. The queue is FIFO,
+            // so a later writerQueue.sync read on main still sees isRecording == true.
+            writerQueue.async { [self] in
                 outputURL = url
                 assetWriter = nil
                 videoInput = nil
@@ -375,7 +416,6 @@ extension ViewController {
             }
         } catch {
             darkView.alpha = 0
-            isWarmingUp = false
             presentRecordingError(error)
         }
     }
@@ -398,7 +438,6 @@ extension ViewController {
                             userInfo: [NSLocalizedDescriptionKey: "Не удалось записать видео. Попробуйте ещё раз."]))
                     } else {
                         self.darkView.alpha = 0
-                        self.isWarmingUp = false
                     }
                 }
                 return
@@ -422,13 +461,11 @@ extension ViewController {
                             self.showAlert("no")
                         } else {
                             self.darkView.alpha = 0
-                            self.isWarmingUp = false
                         }
                     }
                 } catch {
                     DispatchQueue.main.async {
                         self.darkView.alpha = 0
-                        self.isWarmingUp = false
                         self.presentRecordingError(error)
                     }
                 }
@@ -444,11 +481,19 @@ extension ViewController {
         showOverlay(alert)
     }
 
-    func setupWriterIfNeeded(with videoBuffer: CMSampleBuffer, previewAspect: CGFloat, rotationRadians: CGFloat) {
-        guard assetWriter == nil, let outputURL else { return }
+    struct RecordingWriter {
+        let writer: AVAssetWriter
+        let videoInput: AVAssetWriterInput
+        let audioInput: AVAssetWriterInput
+        let adaptor: AVAssetWriterInputPixelBufferAdaptor
+    }
 
+    /// Builds the writer for the first frame. Runs on videoOutputQueue, outside writerQueue,
+    /// because creating AVAssetWriter and starting the encoder can take tens of milliseconds.
+    func makeRecordingWriter(url: URL, videoBuffer: CMSampleBuffer,
+                             previewAspect: CGFloat, rotationRadians: CGFloat) -> RecordingWriter? {
         do {
-            let writer = try AVAssetWriter(outputURL: outputURL, fileType: .mp4)
+            let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
 
             let format = CMSampleBufferGetFormatDescription(videoBuffer)!
             let dimensions = CMVideoFormatDescriptionGetDimensions(format)
@@ -496,50 +541,72 @@ extension ViewController {
             if writer.canAdd(vInput) { writer.add(vInput) }
             if writer.canAdd(aInput) { writer.add(aInput) }
 
-            assetWriter = writer
-            recordingAdaptor = adaptor
-            videoInput = vInput
-            audioInput = aInput
+            return RecordingWriter(writer: writer, videoInput: vInput, audioInput: aInput, adaptor: adaptor)
         } catch {
             print("Writer setup error: \(error)")
+            return nil
         }
     }
 
+    /// Runs on videoOutputQueue. writerQueue is held only for short reads and the final append:
+    /// writer creation and the Core Image render happen outside it, so the main thread
+    /// (toggleRecording, qualityClicked) never waits for a 4K frame.
     func handleVideo(_ sampleBuffer: CMSampleBuffer) {
         let radians = -recordingRotation * .pi / 180 // Core Image uses a bottom-left origin.
         let previewAspect = recordingPixelAspect
-        writerQueue.sync {
-            guard isRecording else { return }
-            setupWriterIfNeeded(with: sampleBuffer, previewAspect: previewAspect, rotationRadians: radians)
-            guard let writer = self.assetWriter,
-                  let input = self.videoInput else { return }
+        let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
 
-            if !self.sessionStarted {
-                self.startTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
-                writer.startWriting()
-                writer.startSession(atSourceTime: self.startTime)
-                self.sessionStarted = true
+        let snapshot: (url: URL, current: RecordingWriter?)? = writerQueue.sync {
+            guard isRecording, let outputURL else { return nil }
+            guard let writer = assetWriter, let vInput = videoInput,
+                  let aInput = audioInput, let adaptor = recordingAdaptor else { return (outputURL, nil) }
+            return (outputURL, RecordingWriter(writer: writer, videoInput: vInput, audioInput: aInput, adaptor: adaptor))
+        }
+        guard let snapshot else { return }
+
+        let recording: RecordingWriter
+        if let current = snapshot.current {
+            recording = current
+        } else {
+            guard let made = makeRecordingWriter(url: snapshot.url, videoBuffer: sampleBuffer,
+                                                 previewAspect: previewAspect, rotationRadians: radians) else { return }
+            made.writer.startWriting()
+            made.writer.startSession(atSourceTime: presentationTime)
+            let installed: Bool = writerQueue.sync {
+                // Recording may have been stopped (or restarted) while the writer was being built.
+                guard isRecording, outputURL == snapshot.url, assetWriter == nil else { return false }
+                assetWriter = made.writer
+                videoInput = made.videoInput
+                audioInput = made.audioInput
+                recordingAdaptor = made.adaptor
+                startTime = presentationTime
+                sessionStarted = true
+                return true
             }
-            guard writer.status == .writing else { return }
-            guard input.isReadyForMoreMediaData,
-                  let source = CMSampleBufferGetImageBuffer(sampleBuffer),
-                  let adaptor = recordingAdaptor,
-                  let pool = adaptor.pixelBufferPool else { return }
-            var destination: CVPixelBuffer?
-            guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &destination) == kCVReturnSuccess,
-                  let destination else { return }
-            let target = CGSize(width: CVPixelBufferGetWidth(destination), height: CVPixelBufferGetHeight(destination))
-            let image = CIImage(cvPixelBuffer: source)
-            let rotation = CGAffineTransform(rotationAngle: radians)
-            let required = CGRect(origin: .zero, size: target).applying(rotation.inverted()).size
-            let scale = max(required.width / image.extent.width, required.height / image.extent.height)
-            let transform = CGAffineTransform(translationX: target.width / 2, y: target.height / 2)
-                .rotated(by: radians)
-                .scaledBy(x: scale, y: scale)
-                .translatedBy(x: -image.extent.midX, y: -image.extent.midY)
-            let frame = image.transformed(by: transform).cropped(to: CGRect(origin: .zero, size: target))
-            recordingContext.render(frame, to: destination)
-            if !adaptor.append(destination, withPresentationTime: CMSampleBufferGetPresentationTimeStamp(sampleBuffer)) {
+            guard installed else {
+                made.writer.cancelWriting()
+                try? FileManager.default.removeItem(at: snapshot.url)
+                return
+            }
+            recording = made
+        }
+
+        let writer = recording.writer
+        guard writer.status == .writing,
+              recording.videoInput.isReadyForMoreMediaData,
+              let source = CMSampleBufferGetImageBuffer(sampleBuffer),
+              let pool = recording.adaptor.pixelBufferPool else { return }
+        var destination: CVPixelBuffer?
+        guard CVPixelBufferPoolCreatePixelBuffer(nil, pool, &destination) == kCVReturnSuccess,
+              let destination else { return }
+        renderRecordingFrame(source, into: destination, rotationRadians: radians)
+
+        // Append under writerQueue: stopRecording calls markAsFinished there after clearing
+        // isRecording, and appending after markAsFinished raises an exception.
+        writerQueue.sync {
+            guard isRecording, assetWriter === writer, writer.status == .writing,
+                  recording.videoInput.isReadyForMoreMediaData else { return }
+            if !recording.adaptor.append(destination, withPresentationTime: presentationTime) {
                 print("Recording frame append failed: \(String(describing: writer.error))")
             }
         }
@@ -568,6 +635,12 @@ extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
 
         if output === videoDataOutput {
+            if !didStartPrewarm {
+                didStartPrewarm = true
+                prewarmRecordingPipeline(with: sampleBuffer,
+                                         previewAspect: recordingPixelAspect,
+                                         rotationRadians: -recordingRotation * .pi / 180)
+            }
             if !tvShowsLibraryMedia, let renderer = tvRenderer {
                 if renderer.requiresFlushToResumeDecoding { renderer.flush() }
                 if renderer.isReadyForMoreMediaData { renderer.enqueue(sampleBuffer) }
@@ -577,4 +650,14 @@ extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
             handleAudio(sampleBuffer)
         }
     }
+
+    #if DEBUG
+    func captureOutput(_ output: AVCaptureOutput,
+                       didDrop sampleBuffer: CMSampleBuffer,
+                       from connection: AVCaptureConnection) {
+        guard output === videoDataOutput, writerQueue.sync(execute: { isRecording }) else { return }
+        let reason = CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_DroppedFrameReason, attachmentModeOut: nil)
+        print("Recording dropped video frame: \(String(describing: reason))")
+    }
+    #endif
 }

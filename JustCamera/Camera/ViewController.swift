@@ -21,6 +21,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     let videoOutputQueue = DispatchQueue(label: "camera.video.output.queue")
     let audioOutputQueue = DispatchQueue(label: "camera.audio.output.queue")
     let writerQueue = DispatchQueue(label: "camera.writer.queue")
+    let prewarmQueue = DispatchQueue(label: "camera.prewarm.queue", qos: .userInitiated)
 
     var captureSession: AVCaptureSession!
     // Accessed on sessionQueue.
@@ -64,7 +65,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     var currentCameraPosition: AVCaptureDevice.Position = .back
     var isRecording = false
-    var isWarmingUp = true
+    // Accessed only on videoOutputQueue.
+    var didStartPrewarm = false
 
     var assetWriter: AVAssetWriter?
     var videoInput: AVAssetWriterInput?
@@ -109,7 +111,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         observeAudioRouteChanges()
         installQualityTitle()
         setupCaptureSession()
-        prepareWriterToSaveVideoToDiskWithoutDelay()
     }
 
     override func viewDidLayoutSubviews() {
@@ -465,7 +466,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func toggleRecording(isNeedToSaveToFile: Bool) {
-        guard !isWarmingUp else { return }
         if writerQueue.sync(execute: { isRecording }) {
             stopRecording(isNeedToSaveToFile: isNeedToSaveToFile)
         } else {
@@ -476,7 +476,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     @IBAction func qualityClicked(_ sender: UIButton) {
         ButtonHaptics.shared.play()
-        guard !isWarmingUp else { return }
         guard !writerQueue.sync(execute: { isRecording }) else { return }
         let requested = captureQuality.toggled()
         captureQuality = requested
