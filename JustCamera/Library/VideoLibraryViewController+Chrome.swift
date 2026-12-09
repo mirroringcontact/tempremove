@@ -22,7 +22,13 @@ extension VideoLibraryViewController {
         importButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         importButton.accessibilityLabel = "Импорт"
         configure(selectButton, title: "Выбрать", action: #selector(selectionButtonClicked))
-        configure(saveButton, title: "Сохранить в 'скрытое'", action: #selector(saveSelection))
+        configure(saveButton, symbol: "square.and.arrow.down", action: #selector(saveSelection))
+        saveButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        saveButton.accessibilityLabel = "Сохранить в скрытый альбом Фото"
+        addHiddenBadge(to: saveButton)
+        configure(shareButton, symbol: "square.and.arrow.up", action: #selector(shareSelection))
+        shareButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        shareButton.accessibilityLabel = "Поделиться"
         configure(deleteButton, symbol: "trash", action: #selector(confirmDeletion))
         deleteButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         deleteButton.configuration?.baseForegroundColor = .systemRed
@@ -68,6 +74,10 @@ extension VideoLibraryViewController {
         footer.isHidden = true
         footer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(footer)
+        // Outside the stack view so it stays exactly in the middle of the screen.
+        shareButton.isHidden = true
+        shareButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(shareButton)
         NSLayoutConstraint.activate([
             closeButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 16),
             closeButton.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
@@ -81,9 +91,25 @@ extension VideoLibraryViewController {
             footer.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
             footer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
             footer.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
-            footer.heightAnchor.constraint(equalToConstant: 44)
+            footer.heightAnchor.constraint(equalToConstant: 44),
+            shareButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            shareButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
         ])
         refreshSubtitle()
+    }
+
+    /// A small crossed-out eye in the corner: a hint that the save goes to the Hidden album.
+    private func addHiddenBadge(to button: UIButton) {
+        let configuration = UIImage.SymbolConfiguration(pointSize: 9, weight: .bold)
+        let badge = UIImageView(image: UIImage(systemName: "eye.slash.fill", withConfiguration: configuration))
+        badge.tintColor = .white
+        badge.isUserInteractionEnabled = false
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(badge)
+        NSLayoutConstraint.activate([
+            badge.topAnchor.constraint(equalTo: button.topAnchor, constant: 7),
+            badge.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -6)
+        ])
     }
 
     override func viewDidLayoutSubviews() {

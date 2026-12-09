@@ -34,6 +34,16 @@ extension VideoLibraryViewController {
         }
     }
 
+    /// The system share sheet with the selected files, in grid order.
+    @objc func shareSelection() {
+        guard !isPerformingAction, !model.selection.isEmpty, presentedViewController == nil else { return }
+        ButtonHaptics.shared.play()
+        let share = UIActivityViewController(activityItems: model.selectedURLs, applicationActivities: nil)
+        share.popoverPresentationController?.sourceView = shareButton
+        share.popoverPresentationController?.sourceRect = shareButton.bounds
+        present(share, animated: true)
+    }
+
     @objc func confirmDeletion() {
         guard !isPerformingAction, !model.selection.isEmpty else { return }
         ButtonHaptics.shared.play()

@@ -159,7 +159,9 @@ extension VideoLibraryViewController {
         importButton.isEnabled = !isImporting && !isPerformingAction
         saveButton.isEnabled = !model.selection.isEmpty && !isPerformingAction
         deleteButton.isEnabled = !model.selection.isEmpty && !isPerformingAction
+        shareButton.isEnabled = !isPerformingAction
         footer.isHidden = !model.isSelecting
+        shareButton.isHidden = !model.isSelecting || model.selection.isEmpty
         view.setNeedsLayout()
     }
 }

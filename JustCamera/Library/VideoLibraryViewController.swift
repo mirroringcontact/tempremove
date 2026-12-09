@@ -24,6 +24,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     let importButton = UIButton()
     let selectButton = UIButton()
     let saveButton = UIButton()
+    let shareButton = UIButton()
     let deleteButton = UIButton()
     let topShade = UIView()
     let shadeGradient = CAGradientLayer()
