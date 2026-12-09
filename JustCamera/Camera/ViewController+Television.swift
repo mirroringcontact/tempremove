@@ -9,7 +9,7 @@ extension ViewController {
     func registerTVPreview() {
         let config = UISceneConfiguration()
         config.delegateClass = CameraDisplayDelegate.self
-        display.setLibraryOpen(libraryController != nil)
+        display.setLibraryOpen(coordinator?.isLibraryOpen ?? false)
         display.attach(registerSceneAccessory(.externalNonInteractive(sceneConfiguration: config)))
     }
 

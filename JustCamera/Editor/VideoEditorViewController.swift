@@ -528,3 +528,10 @@ final class VideoEditorViewController: UIViewController {
         showAppOverlay(alert)
     }
 }
+
+extension VideoEditorViewController: PendingWorkCancelling {
+    func cancelPendingWork() {
+        exportTask?.cancel()
+        player.pause()
+    }
+}

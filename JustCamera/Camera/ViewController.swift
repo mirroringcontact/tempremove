@@ -29,17 +29,12 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     var lastLandscapePreviewAngle: CGFloat = 0
 
     var tvRotationObservation: NSKeyValueObservation?
-    var libraryController: VideoLibraryViewController?
     /// Injected by SceneDelegate before the view loads.
     var environment: AppEnvironment!
+    /// Owns navigation; held by SceneDelegate.
+    weak var coordinator: AppCoordinator?
     var access: AccessSession { environment.access }
     var isAppLocked: Bool { access.isLocked }
-    weak var appLockController: LibraryPasswordController?
-    var overlays: [UIViewController] = []
-    var closingOverlays: Set<ObjectIdentifier> = []
-    var videoController: AVPlayerViewController?
-    var onVideoClosed: (() -> Void)?
-    var isLibraryTransitioning = false
 
     var captureQuality: CaptureQuality = .uhd4K
     var qualityChangeID = 0
@@ -55,7 +50,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        (UIApplication.shared.delegate as? AppDelegate)?.cameraController = self
         let libraryHold = UILongPressGestureRecognizer(target: self, action: #selector(openLibraryClicked(_:)))
         libraryHold.minimumPressDuration = 1
         libraryHold.delegate = self
@@ -119,39 +113,13 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         becomeFirstResponder()
         endLibraryPlayback()
         resumeCaptureSession()
-        presentAppLockIfNeeded()
+        coordinator?.cameraDidAppear()
     }
 
-    func noteEnteredBackground() {
-        // The camera stops in the background anyway; finish the file instead of leaving it open.
+    func stopRecordingForBackground() {
         if recorder.isRecording {
             stopRecording(isNeedToSaveToFile: true)
         }
-        access.noteEnteredBackground()
-    }
-
-    func noteReturnedToForeground() {
-        access.noteWillEnterForeground()
-        presentAppLockIfNeeded()
-    }
-
-    func noteBecameActive() {
-        presentAppLockIfNeeded()
-    }
-
-    func presentAppLockIfNeeded() {
-        guard isAppLocked, appLockController == nil, view.window != nil else { return }
-        videoController?.player?.pause()
-        let password = LibraryPasswordController(access: access)
-        password.allowsCancel = false
-        password.onSubmit = { [weak self] _ in
-            guard let self else { return }
-            showCameraAfterUnlock()
-            appLockController = nil
-            refreshInterfaceOrientation()
-        }
-        appLockController = password
-        showOverlay(password)
     }
 
     override var canBecomeFirstResponder: Bool {
@@ -163,6 +131,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
         switch event?.subtype {
         case .remoteControlPlay, .remoteControlPause, .remoteControlTogglePlayPause:
+            // Headphone buttons never start a recording while the app is locked.
+            guard !isAppLocked || recorder.isRecording else { return }
             toggleRecording(isNeedToSaveToFile: true)
         default:
             break
@@ -177,238 +147,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     @objc func openLibraryClicked(_ gesture: UILongPressGestureRecognizer) {
-        guard gesture.state == .began, libraryController == nil, !isAppLocked,
-              !isLibraryTransitioning, overlays.isEmpty,
-              view.window != nil else { return }
-        presentLibrary()
-    }
-
-    func presentLibrary() {
-        guard libraryController == nil, !isLibraryTransitioning, overlays.isEmpty,
-              let profile = access.currentProfile, let window = view.window else { return }
-        let library = VideoLibraryViewController(profile: profile, media: environment.media, display: display)
-        library.onClose = { [weak self] in self?.closeLibrary() }
-        libraryController = library
-        isLibraryTransitioning = true
-        display.setLibraryOpen(true)
-        addChild(library)
-        library.beginAppearanceTransition(true, animated: true)
-        let screen = window.screen
-        library.view.frame = view.convert(screen.bounds, from: screen.coordinateSpace)
-        library.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        library.view.accessibilityViewIsModal = true
-        view.addSubview(library.view)
-        refreshInterfaceOrientation()
-        library.view.layoutIfNeeded()
-        library.view.alpha = 0
-        if !UIAccessibility.isReduceMotionEnabled {
-            library.view.transform = CGAffineTransform(translationX: 0, y: 36)
-        }
-        UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseOut]) {
-            library.view.alpha = 1
-            library.view.transform = .identity
-        } completion: { _ in
-            library.didMove(toParent: self)
-            library.endAppearanceTransition()
-            self.isLibraryTransitioning = false
-        }
-    }
-
-    /// The lock succeeded, so the camera is the screen that stays. The library,
-    /// an open viewer, and anything presented from them are removed underneath
-    /// the lock, which is still dismissing.
-    func showCameraAfterUnlock() {
-        let covering = overlays.filter { $0 !== appLockController }
-        for controller in covering {
-            overlays.removeAll { $0 === controller }
-            closingOverlays.remove(ObjectIdentifier(controller))
-            controller.willMove(toParent: nil)
-            controller.beginAppearanceTransition(false, animated: false)
-            controller.view.removeFromSuperview()
-            controller.endAppearanceTransition()
-            controller.removeFromParent()
-        }
-
-        if let controller = videoController {
-            controller.player?.pause()
-            controller.willMove(toParent: nil)
-            controller.beginAppearanceTransition(false, animated: false)
-            controller.view.removeFromSuperview()
-            controller.endAppearanceTransition()
-            controller.removeFromParent()
-            videoController = nil
-            onVideoClosed = nil
-            display.showCamera()
-        }
-
-        if let library = libraryController {
-            library.dismiss(animated: false)
-            library.willMove(toParent: nil)
-            let stillVisible = library.view.window != nil && !library.view.isHidden
-            if stillVisible {
-                library.beginAppearanceTransition(false, animated: false)
-            }
-            library.view.removeFromSuperview()
-            if stillVisible {
-                library.endAppearanceTransition()
-            }
-            library.removeFromParent()
-            libraryController = nil
-        }
-
-        isLibraryTransitioning = false
-        if overlays.isEmpty { view.accessibilityElements = nil }
-        display.setLibraryOpen(false)
-        endLibraryPlayback()
-        resumeCaptureSession()
-        becomeFirstResponder()
-    }
-
-    func closeLibrary() {
-        guard let library = libraryController, !isLibraryTransitioning, overlays.isEmpty else { return }
-        isLibraryTransitioning = true
-        library.willMove(toParent: nil)
-        library.beginAppearanceTransition(false, animated: true)
-        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseIn]) {
-            library.view.alpha = 0
-            if !UIAccessibility.isReduceMotionEnabled {
-                library.view.transform = CGAffineTransform(translationX: 0, y: 36)
-            }
-        } completion: { _ in
-            library.view.removeFromSuperview()
-            library.endAppearanceTransition()
-            library.removeFromParent()
-            self.libraryController = nil
-            self.isLibraryTransitioning = false
-            self.display.setLibraryOpen(false)
-            self.endLibraryPlayback()
-            self.resumeCaptureSession()
-            self.becomeFirstResponder()
-            self.refreshInterfaceOrientation()
-        }
-    }
-
-    func showOverlay(_ controller: UIViewController, animated: Bool = true) {
-        guard let window = view.window else { return }
-        overlays.append(controller)
-        addChild(controller)
-        controller.beginAppearanceTransition(true, animated: animated)
-        controller.view.frame = view.convert(window.screen.bounds, from: window.screen.coordinateSpace)
-        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        controller.view.accessibilityViewIsModal = true
-        view.addSubview(controller.view)
-        view.accessibilityElements = [controller.view as Any]
-        refreshInterfaceOrientation()
-        let finish = {
-            controller.didMove(toParent: self)
-            controller.endAppearanceTransition()
-        }
-        if animated {
-            controller.view.alpha = 0
-            UIView.animate(withDuration: 0.2, animations: { controller.view.alpha = 1 }, completion: { _ in finish() })
-        } else {
-            controller.view.alpha = 1
-            finish()
-        }
-    }
-
-    func closeOverlay(_ controller: UIViewController, animated: Bool = true, completion: (() -> Void)? = nil) {
-        let identifier = ObjectIdentifier(controller)
-        guard overlays.last === controller, !closingOverlays.contains(identifier) else { return }
-        closingOverlays.insert(identifier)
-        controller.willMove(toParent: nil)
-        controller.beginAppearanceTransition(false, animated: animated)
-        let finish = {
-            controller.view.transform = .identity
-            controller.view.removeFromSuperview()
-            controller.endAppearanceTransition()
-            controller.removeFromParent()
-            self.overlays.removeAll { $0 === controller }
-            self.closingOverlays.remove(identifier)
-            if let top = self.overlays.last {
-                self.view.accessibilityElements = [top.view as Any]
-            } else if let player = self.videoController {
-                self.view.accessibilityElements = [player.view as Any]
-            } else {
-                self.view.accessibilityElements = nil
-            }
-            self.refreshInterfaceOrientation()
-            completion?()
-        }
-        if animated {
-            UIView.animate(withDuration: 0.2, animations: { controller.view.alpha = 0 }, completion: { _ in finish() })
-        } else {
-            finish()
-        }
-    }
-
-    func showLibraryVideo(_ controller: AVPlayerViewController, onClose: @escaping () -> Void,
-                          animated: Bool = true, coveringOverlays: Bool = false) -> Bool {
-        guard let library = libraryController, videoController == nil, coveringOverlays || overlays.isEmpty,
-              !isLibraryTransitioning, let window = view.window else { return false }
-        isLibraryTransitioning = true
-        videoController = controller
-        onVideoClosed = onClose
-        library.beginAppearanceTransition(false, animated: false)
-        library.view.isHidden = true
-        library.endAppearanceTransition()
-
-        addChild(controller)
-        controller.beginAppearanceTransition(true, animated: animated)
-        controller.view.frame = view.convert(window.screen.bounds, from: window.screen.coordinateSpace)
-        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(controller.view)
-        view.accessibilityElements = [controller.view as Any]
-        if let libraryPlayer = controller as? LibraryPlayerViewController {
-            libraryPlayer.onClose = { [weak self] in self?.closeLibraryVideo() }
-        }
-        if let player = controller.player {
-            display.showVideo(player)
-        }
-        controller.view.layoutIfNeeded()
-        let finish = {
-            controller.didMove(toParent: self)
-            controller.endAppearanceTransition()
-            self.isLibraryTransitioning = false
-            controller.player?.play()
-        }
-        if animated {
-            controller.view.alpha = 0
-            UIView.animate(withDuration: 0.2, animations: { controller.view.alpha = 1 }, completion: { _ in finish() })
-        } else {
-            controller.view.alpha = 1
-            finish()
-        }
-        return true
-    }
-
-    func closeLibraryVideo(animated: Bool = true) {
-        guard let controller = videoController, !isLibraryTransitioning else { return }
-        isLibraryTransitioning = true
-        controller.player?.pause()
-        controller.willMove(toParent: nil)
-        controller.beginAppearanceTransition(false, animated: animated)
-        let finish = {
-            self.view.accessibilityElements = nil
-            controller.view.transform = .identity
-            controller.view.removeFromSuperview()
-            controller.endAppearanceTransition()
-            controller.removeFromParent()
-            self.videoController = nil
-            let onClose = self.onVideoClosed
-            self.onVideoClosed = nil
-            onClose?()
-            self.display.showCamera()
-            self.libraryController?.beginAppearanceTransition(true, animated: false)
-            self.libraryController?.view.isHidden = false
-            self.libraryController?.endAppearanceTransition()
-            self.isLibraryTransitioning = false
-        }
-        if animated {
-            UIView.animate(withDuration: 0.2, animations: { controller.view.alpha = 0 }, completion: { _ in finish() })
-        } else {
-            finish()
-        }
+        guard gesture.state == .began, !isAppLocked else { return }
+        coordinator?.presentLibrary()
     }
 
     @objc func flipClicked(_ gesture: UILongPressGestureRecognizer) {

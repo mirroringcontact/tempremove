@@ -43,7 +43,7 @@ extension ViewController {
             presentRecordingError(NSError(domain: "Camera", code: -3, userInfo: [NSLocalizedDescriptionKey: message]))
         case .interrupted(let reason, let inBackground):
             // Background interruptions end automatically when the app becomes active.
-            guard !inBackground, viewIfLoaded?.window != nil, libraryController == nil, overlays.isEmpty else { return }
+            guard !inBackground, viewIfLoaded?.window != nil, coordinator?.isCameraFrontmost ?? true else { return }
             let description = AVCaptureSession.InterruptionReason(rawValue: reason).map { "\($0)" } ?? "\(reason)"
             presentRecordingError(NSError(domain: "Camera", code: reason,
                 userInfo: [NSLocalizedDescriptionKey: "Камера временно недоступна. Причина прерывания: \(description)."]))
@@ -63,7 +63,7 @@ extension ViewController {
         alert.addAction(AppAlertAction(title: "OK", style: .cancel) { _ in
             ButtonHaptics.shared.play()
         })
-        showOverlay(alert)
+        coordinator?.showOverlay(alert)
     }
 
     func beginLibraryPlayback(completion: @escaping (Error?) -> Void) {
@@ -127,7 +127,7 @@ extension ViewController {
         alert.addAction(AppAlertAction(title: "OK", style: .default) { _ in
             ButtonHaptics.shared.play()
         })
-        showOverlay(alert)
+        coordinator?.showOverlay(alert)
     }
 
 }

@@ -217,15 +217,15 @@ extension VideoLibraryViewController {
             completion(url, isVideo, index)
             return
         }
-        guard let camera = (UIApplication.shared.delegate as? AppDelegate)?.cameraController else {
+        guard let camera = appCoordinator else {
             completion(nil, true, index)
             return
         }
-        playbackCamera = camera
+        playbackCoordinator = camera
         camera.beginLibraryPlayback { [weak self] error in
             guard let self else { return }
             if error != nil {
-                if self.loopingPlayer == nil { self.playbackCamera = nil }
+                if self.loopingPlayer == nil { self.playbackCoordinator = nil }
                 completion(nil, true, index)
                 return
             }
@@ -268,11 +268,11 @@ extension VideoLibraryViewController {
         if isVideo {
             photoViewer?.closeAppOverlay(animated: false)
             photoViewer = nil
-            guard let camera = playbackCamera ?? (UIApplication.shared.delegate as? AppDelegate)?.cameraController else {
+            guard let camera = playbackCoordinator ?? appCoordinator else {
                 keepPlaybackIndex = false
                 return
             }
-            playbackCamera = camera
+            playbackCoordinator = camera
             let controller = LibraryPlayerViewController()
             controller.media = media
             controller.display = display
@@ -323,7 +323,7 @@ extension VideoLibraryViewController {
 
     func cameraCloseVideoForPaging() {
         keepPlaybackIndex = true
-        playbackCamera?.closeLibraryVideo(animated: false)
+        playbackCoordinator?.closeLibraryVideo(animated: false)
         keepPlaybackIndex = false
     }
 

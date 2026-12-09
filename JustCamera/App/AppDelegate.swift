@@ -9,7 +9,6 @@ import UIKit
 
 @main
 class AppDelegate: UIResponder, UIApplicationDelegate {
-    weak var cameraController: ViewController?
     lazy var environment = AppEnvironment.live()
     /// Portrait exists only so Hidden-album Face ID can rotate the photo picker.
     /// The rest of the time both landscape orientations are allowed.

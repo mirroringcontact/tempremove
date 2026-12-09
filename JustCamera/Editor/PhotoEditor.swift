@@ -13,6 +13,7 @@ final class PhotoEditorViewController: UIViewController {
     private var quarterTurns = 0
     private var mode: Mode = .crop
     private var isSaving = false
+    private var saveTask: Task<Void, Never>?
 
     private let preview = UIView()
     private let imageView = UIImageView()
@@ -350,7 +351,7 @@ final class PhotoEditorViewController: UIViewController {
         guard !isSaving, sourceImage != nil else { return }
         isSaving = true
         savingOverlay.isHidden = false
-        Task { [weak self, sourceURL, profile, media] in
+        saveTask = Task { [weak self, sourceURL, profile, media] in
             let image = self?.renderedImage()
             do {
                 guard let image, let profile else { throw CocoaError(.fileReadUnknown) }
@@ -375,5 +376,11 @@ final class PhotoEditorViewController: UIViewController {
         let alert = AppAlertController(title: nil, message: text)
         alert.addAction(AppAlertAction(title: "OK", style: .default) { _ in ButtonHaptics.shared.play() })
         showAppOverlay(alert)
+    }
+}
+
+extension PhotoEditorViewController: PendingWorkCancelling {
+    func cancelPendingWork() {
+        saveTask?.cancel()
     }
 }

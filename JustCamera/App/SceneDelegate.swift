@@ -3,6 +3,7 @@ import UIKit
 class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     var window: UIWindow?
+    private(set) var coordinator: AppCoordinator?
 
 
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
@@ -20,7 +21,12 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             print("Staging recovery: \(report)")
             #endif
         }
-        (window.rootViewController as? ViewController)?.environment = environment
+        if let camera = window.rootViewController as? ViewController {
+            camera.environment = environment
+            let coordinator = AppCoordinator(environment: environment, host: camera)
+            camera.coordinator = coordinator
+            self.coordinator = coordinator
+        }
         windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { _ in }
         let screen = windowScene.screen
         window.frame = windowScene.coordinateSpace.convert(screen.bounds, from: screen.coordinateSpace)
@@ -38,20 +44,19 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
-        (UIApplication.shared.delegate as? AppDelegate)?.cameraController?.noteBecameActive()
+        coordinator?.sceneDidBecomeActive()
     }
 
     func sceneWillResignActive(_ scene: UIScene) {
-        // Called when the scene will move from an active state to an inactive state.
-        // This may occur due to temporary interruptions (ex. an incoming phone call).
+        coordinator?.sceneWillResignActive()
     }
 
     func sceneWillEnterForeground(_ scene: UIScene) {
-        (UIApplication.shared.delegate as? AppDelegate)?.cameraController?.noteReturnedToForeground()
+        coordinator?.sceneWillEnterForeground()
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
-        (UIApplication.shared.delegate as? AppDelegate)?.cameraController?.noteEnteredBackground()
+        coordinator?.sceneDidEnterBackground()
     }
 
 

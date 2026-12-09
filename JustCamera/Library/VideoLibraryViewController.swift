@@ -46,7 +46,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     var pagePreviewTimeout: DispatchWorkItem?
     weak var videoViewer: LibraryPlayerViewController?
     weak var photoViewer: PhotoViewController?
-    weak var playbackCamera: ViewController?
+    weak var playbackCoordinator: AppCoordinator?
+    /// Set by the coordinator that shows this library.
+    weak var appCoordinator: AppCoordinator?
     var playbackEndObserver: NSObjectProtocol?
     let message = UILabel()
     var isSelectingVideos = false
@@ -394,8 +396,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
 
     func presentVideo(_ video: SavedMedia, at index: Int) {
         guard loopingPlayer == nil,
-              let camera = (UIApplication.shared.delegate as? AppDelegate)?.cameraController else { return }
-        playbackCamera = camera
+              let camera = appCoordinator else { return }
+        playbackCoordinator = camera
         playbackIndex = index
         let controller = LibraryPlayerViewController()
         controller.media = media
@@ -459,11 +461,23 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
             NotificationCenter.default.removeObserver(playbackEndObserver)
             self.playbackEndObserver = nil
         }
-        playbackCamera?.endLibraryPlayback()
-        playbackCamera = nil
+        playbackCoordinator?.endLibraryPlayback()
+        playbackCoordinator = nil
         guard !keepPlaybackIndex else { return }
         playbackIndex = nil
         isPaging = false
+    }
+
+    /// Called when the app locks: the library is about to be removed, so nothing it started may keep running.
+    func cancelPendingWork() {
+        loadingTask?.cancel()
+        actionTask?.cancel()
+        importTask?.cancel()
+        changesTask?.cancel()
+        if presentedViewController is ImportPhotoPickerHost {
+            (UIApplication.shared.delegate as? AppDelegate)?.setPortraitAllowed(false)
+        }
+        stopVideoPlayback()
     }
 
     deinit {

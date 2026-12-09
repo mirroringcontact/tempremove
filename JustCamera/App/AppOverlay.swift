@@ -1,21 +1,14 @@
 import UIKit
 
 extension UIViewController {
-    private var cameraRoot: ViewController? {
-        var controller: UIViewController? = self
-        while let current = controller {
-            if let camera = current as? ViewController { return camera }
-            controller = current.parent
-        }
-        return nil
-    }
-
+    /// Shows `controller` above everything in this scene. Does nothing once this
+    /// controller has left the screen (for example after the app locked).
     func showAppOverlay(_ controller: UIViewController, animated: Bool = true) {
-        cameraRoot?.showOverlay(controller, animated: animated)
+        AppCoordinator.of(self)?.showOverlay(controller, animated: animated)
     }
 
     func closeAppOverlay(animated: Bool = true, completion: (() -> Void)? = nil) {
-        (parent as? ViewController)?.closeOverlay(self, animated: animated, completion: completion)
+        AppCoordinator.of(self)?.closeOverlay(self, animated: animated, completion: completion)
     }
 }
 

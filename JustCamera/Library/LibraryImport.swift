@@ -66,6 +66,8 @@ extension VideoLibraryViewController {
             var failures = 0
             var firstError: String?
             for (index, result) in results.enumerated() {
+                // Stops between files once the app locks; files already imported stay.
+                if Task.isCancelled { break }
                 let file = index + 1
                 self?.importProgressObservation = nil
                 self?.importFileIndex = file

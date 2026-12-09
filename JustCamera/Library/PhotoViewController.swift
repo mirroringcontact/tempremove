@@ -285,3 +285,9 @@ final class PhotoViewController: UIViewController, UIScrollViewDelegate {
         display?.showCamera()
     }
 }
+
+extension PhotoViewController: PendingWorkCancelling {
+    func cancelPendingWork() {
+        imageTask?.cancel()
+    }
+}
