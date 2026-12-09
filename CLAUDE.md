@@ -6,27 +6,50 @@
 ## Стек
 - UIKit, storyboard (`Base.lproj/Main.storyboard`), AppDelegate + SceneDelegate.
 - AVFoundation (AVCaptureSession, AVAssetWriter), Core Image, PhotoKit.
-- Swift 5.0, без строгой проверки конкурентности. GCD-очереди: `sessionQueue`, `writerQueue`, `prewarmQueue`.
+- Swift 5.0, `SWIFT_STRICT_CONCURRENCY = minimal`. Переход на Swift 6 отложен (шаг 10 миграции).
+- Сервисы с одним владельцем потока, собраны в `AppEnvironment` и передаются экранам явно.
+  Очереди: `CaptureEngine.sessionQueue`, `RecordingPipeline.writerQueue` / `prewarmQueue`, очередь `AudioSessionService`.
 - Сторонних зависимостей нет и не добавлять без спроса.
-- Тесты: Swift Testing (`@Test`, `#expect`) в `JustCameraTests/`, их пока очень мало.
+- Тесты: Swift Testing (`@Test`, `#expect`) в `JustCameraTests/`.
+- Цель приложения в Xcode называется `TestCamera` (модуль `TestCamera`, в тестах `@testable import TestCamera`),
+  схема — `JustCamera`.
 
 ## Структура (всё в `JustCamera/`)
-- `App/` — AppDelegate, SceneDelegate, `AppOverlay` (алерты), `ButtonHaptics`.
-- `Camera/` — `ViewController` (главный экран, ~600 строк) и расширения:
-  - `ViewController+Capture.swift` — сессия захвата, запись, writer, прогрев.
-  - `ViewController+Television.swift` — внешний экран; `CameraDisplay.swift` — рендер для ТВ.
-- `Library/` — медиатека:
-  - `VideoLibrary.swift` — хранилище файлов по профилям (enum со статикой).
-  - `VideoLibraryViewController.swift` — сетка (~730 строк), `LibraryPaging.swift` — листание.
-  - `LibraryPlayerViewController`, `PhotoViewController` — просмотр.
-  - `LibraryPasswordController` — экран PIN; `LibraryImport` + `ImportPhotoPickerHost` — импорт из Фото.
-- `Editor/` — `PhotoEditor`, `VideoEditorViewController`, `CropOverlayView`, `TrimControlView`.
-- `Docs/ARCHITECTURE.md` — целевая архитектура и план миграции. Читать только для рефакторинга.
+Подробно (модули, зависимости, потоки, хранение) → `Docs/ARCHITECTURE.md`.
+- `App/` — `AppDelegate`, `SceneDelegate`, `AppEnvironment` (сборка сервисов), `AppCoordinator` (+`+Presentation`,
+  вся навигация и реакция на блокировку), `AppRoute` (машина Locked → Camera → Library → Viewer → Editor),
+  `AppOverlay` (алерты), `ButtonHaptics`.
+- `Access/` — `AccessSession` (профиль, блокировка, автоблокировка, проверка PIN), `ProfileID`,
+  `PINCredential`, `PINAttemptPolicy`, `AccessStorage` + `KeychainAccessStorage`.
+- `Audio/` — `AudioSessionService`, единственный владелец `AVAudioSession`.
+- `Camera/` — `CaptureEngine` (`AVCaptureSession`), `CaptureState`, `ZoomLevel`, `RecordingPipeline` + `RecordingWriter`,
+  `RecordingFrameSize`; экран камеры `ViewController` (+`+Capture`, `+Television`); `CameraDisplay.swift` — сцена и вид ТВ.
+- `Display/` — `ExternalDisplayService`, `ExternalDisplayContent`, `CameraFrameSink`.
+- `Library/` — хранилище: `MediaStore` (протокол) → `FileMediaStore` (+`+Import`, `+Edits`), `MediaChangeBroadcaster`,
+  `StagingRecovery`, `LibraryModels` (`SavedMedia`), `MediaImage` (миниатюры).
+  Экраны: `VideoLibraryViewController` (+`+Chrome`, `+Selection`, `+Actions`, `+Playback`) и `LibraryGridModel`,
+  `VideoCell`, `LibraryPaging`, `PhotoViewController`, `LibraryPlayerViewController`, `LibraryPasswordController`,
+  `LibraryImport` + `ImportPhotoPickerHost`.
+- `Editor/` — `EditService` (сохранение правок), `PhotoRenderer`, `VideoEditComposition`, `CropGeometry`, `TrimGeometry`;
+  экраны `PhotoEditor`, `VideoEditorViewController`, `CropOverlayView`, `TrimControlView`.
 
 Где искать по задаче:
-- запись/камера → `Camera/ViewController+Capture.swift`
-- профили, блокировка, PIN → `Camera/ViewController.swift` (`isAppLocked`) + `Library/VideoLibrary.swift`
-- сохранение/удаление файлов → `Library/VideoLibrary.swift`
+- камера, разрешения, зум, смена камеры → `Camera/CaptureEngine.swift`
+- запись, writer, прогрев → `Camera/RecordingPipeline.swift`, `RecordingWriter.swift`; кнопки → `Camera/ViewController+Capture.swift`
+- профили, блокировка, PIN → `Access/AccessSession.swift`; реакция UI на блокировку → `App/AppCoordinator.swift`
+- открыть/закрыть экран → `App/AppCoordinator+Presentation.swift` (+ `AppRoute`, если новый маршрут)
+- сохранение, удаление, импорт, экспорт файлов → `Library/FileMediaStore*.swift`
+- сохранение правок → `Editor/EditService.swift`; звук и Bluetooth → `Audio/AudioSessionService.swift`; ТВ → `Display/`
+
+Куда класть новый код:
+- Логика, которой не нужен UIKit-экран, — в сервис нужной папки (или новый сервис там же), экземпляр в `AppEnvironment`,
+  в экран — через свойство/конструктор. Не делать новых синглтонов и глобальной статики.
+- Новая операция с файлами — метод в `MediaStore` (протокол) и `FileMediaStore`, с параметром `ProfileID`;
+  изменения сообщать через `MediaChange`, не через `NotificationCenter`.
+- Новый экран — в папку своей фичи; показывать и закрывать через `AppCoordinator`. Если экран держит фоновую работу,
+  реализовать `PendingWorkCancelling`, чтобы блокировка её отменяла.
+- Чистую логику (геометрия, форматирование, модели состояний) выносить в отдельный тип и покрывать тестом
+  в `JustCameraTests/<Тип>Tests.swift`.
 
 ## Правила
 - Работать на ветке `master`, новые ветки не создавать.
@@ -46,22 +69,30 @@
 ## Сборка и тесты
 Сырой вывод `xcodebuild` огромный. Всегда фильтровать.
 
-Сборка:
+Схема `JustCamera`, цели `TestCamera` (приложение), `JustCameraTests`, `JustCameraUITests`.
+`xcbeautify` на этой машине не установлен, поэтому фильтр через `grep`. Обе команды проверены 2026-12-10.
+
+Сборка (~10 с с кешем):
 ```sh
 xcodebuild -project JustCamera.xcodeproj -scheme JustCamera \
-  -destination 'generic/platform=iOS Simulator' build 2>&1 | xcbeautify --quiet
+  -destination 'generic/platform=iOS Simulator' build 2>&1 | grep -E "error:|warning:|\*\* BUILD" | head -50
 ```
 
-Тесты (имя симулятора взять из `xcrun simctl list devices available | grep iPhone`):
+Юнит-тесты (~1 мин; имя симулятора — из `xcrun simctl list devices available | grep iPhone`):
 ```sh
 xcodebuild -project JustCamera.xcodeproj -scheme JustCamera \
-  -destination 'platform=iOS Simulator,name=iPhone 17' test 2>&1 | xcbeautify --quiet
+  -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:JustCameraTests \
+  test 2>&1 | grep -E "error:|failed|\*\* TEST" | head -50
 ```
 
-Если `xcbeautify` не установлен (`brew install xcbeautify`), заменить хвост на:
-`2>&1 | grep -E "error:|warning:|\*\* (BUILD|TEST)" | head -50`
+Если поставить `xcbeautify` (`brew install xcbeautify`), хвост можно заменить на `2>&1 | xcbeautify --quiet`.
 
-Камеру и запись в симуляторе не проверить: такие изменения проверяет человек на устройстве.
+Камеру, запись, Bluetooth, ТВ и Keychain на устройстве в симуляторе не проверить: такие изменения проверяет
+человек на iPhone (список «проверить на iPhone» — в `PROGRESS.md`).
+
+## Решения владельца (не менять без его просьбы)
+- Кнопка наушников под замком не запускает запись, а только останавливает идущую.
+- Медиатека остаётся в iCloud-бэкапе: `isExcludedFromBackup = false` в `FileMediaStore.protect`.
 
 ## Состояние проекта
 Что сделано, что в работе, решения и известные баги → `PROGRESS.md`.

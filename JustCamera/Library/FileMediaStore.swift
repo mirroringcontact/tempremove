@@ -9,7 +9,6 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
     let fileManager = FileManager.default
     let broadcaster = MediaChangeBroadcaster()
     private let lock = NSLock()
-    private var didMigrateLegacyLibrary = false
 
     init(root: URL) {
         self.root = root
@@ -45,8 +44,7 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
         try directory("RecordingStaging")
     }
 
-    func libraryDirectory(for profile: ProfileID) throws -> URL {
-        migrateLegacyLibraryIfNeeded()
+    func libraryDirectory(for profile: ProfileID) throws -> URL { 
         let folder = try directory("Accounts").appendingPathComponent(profile.storageName, isDirectory: true)
         try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
         protect(folder)
@@ -58,39 +56,7 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
             _ = try? libraryDirectory(for: profile)
         }
     }
-
-    /// Files saved before profiles existed belong to the owner. Marked done only after it
-    /// succeeds, so a failure (disk full, file locked) is retried on the next library access.
-    private func migrateLegacyLibraryIfNeeded() {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !didMigrateLegacyLibrary else { return }
-        do {
-            try migrateLegacyLibrary()
-            didMigrateLegacyLibrary = true
-        } catch {
-            #if DEBUG
-            print("Legacy library migration failed, will retry: \(error)")
-            #endif
-        }
-    }
-
-    private func migrateLegacyLibrary() throws {
-        let legacy = root.appendingPathComponent("Videos", isDirectory: true)
-        guard fileManager.fileExists(atPath: legacy.path) else { return }
-        let owner = try directory("Accounts").appendingPathComponent(ProfileID.owner.storageName, isDirectory: true)
-        try fileManager.createDirectory(at: owner, withIntermediateDirectories: true)
-        protect(owner)
-        let files = try fileManager.contentsOfDirectory(at: legacy, includingPropertiesForKeys: [.isRegularFileKey])
-        for file in files {
-            let values = try file.resourceValues(forKeys: [.isRegularFileKey])
-            guard values.isRegularFile == true else { continue }
-            let destination = owner.appendingPathComponent(file.lastPathComponent)
-            if fileManager.fileExists(atPath: destination.path) { continue }
-            try fileManager.moveItem(at: file, to: destination)
-        }
-    }
-
+    
     func isLibraryFile(_ url: URL, of profile: ProfileID) -> Bool {
         guard let library = try? libraryDirectory(for: profile) else { return false }
         return url.standardizedFileURL.deletingLastPathComponent() == library.standardizedFileURL

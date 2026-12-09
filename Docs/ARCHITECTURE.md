@@ -1,55 +1,124 @@
-# JustCamera: целевая архитектура
+# JustCamera: архитектура
 
-Читать только при рефакторинге. Источник: разбор от 2026-12-09
-(https://claude.ai/artifact/2qoocyNAsUH532wocJs9jN). Код по этому плану пока не менялся.
+Описывает код после миграции (шаги 1–9, коммиты 0f694f9..8f8f824 в master).
+Читать при рефакторинге и при добавлении нового сервиса или экрана.
 
-## Сейчас
-`ViewController` (Camera/) — центр всего: ~60 свойств и три файла расширений (~1 350 строк).
-Камера, запись, профили, блокировка, ТВ и навигация живут в нём. Остальные экраны достают его через
-`AppDelegate.cameraController` и поиск по родителям. `VideoLibrary` — enum со статикой и глобальным профилем.
+## Принцип
+Экраны показывают состояние и отдают команды. Логика живёт в сервисах, у каждого один владелец
+потока. Сервисы собраны в `AppEnvironment` и передаются экранам явно: синглтонов почти нет
+(исключение — `AudioSessionService.shared`, потому что `AVAudioSession` общий на процесс),
+`AppDelegate.cameraController` и `enum VideoLibrary` удалены.
 
-## Цель
-Экраны только показывают состояние и отдают команды. Логика живёт в сервисах с одним владельцем потока.
-Зависимости идут сверху вниз: экран не знает про другие экраны, сервис не знает про UIKit.
-
-| Модуль | Отвечает за | Заменяет сейчас |
+## Модули
+| Папка / тип | Отвечает за | Поток |
 |---|---|---|
-| AppCoordinator | навигация, реакция на блокировку (закрыть всё, отменить задачи), шторка в фоне | `overlays`, `showOverlay`/`closeOverlay`, `showCameraAfterUnlock`, `cameraRoot`, `AppDelegate.cameraController` |
-| AccessSession | текущий профиль, PIN (хеш в Keychain, лимит попыток), автоблокировка | `isAppLocked`, `VideoLibrary.signIn`, PIN в `LibraryPasswordController` |
-| CaptureEngine | `AVCaptureSession`, входы с откатом, качество, зум, прерывания, разрешения, поворот | большая часть `ViewController+Capture`, зум из `ViewController` |
-| RecordingPipeline | одна запись = объект с профилем и URL; кадры, writer, фрагменты, стоп в фоне, прогрев | `startRecording`, `stopRecording`, `handleVideo`, `handleAudio`, `prewarmRecordingPipeline` |
-| AudioSession | единственный владелец `AVAudioSession`: запись, просмотр, Bluetooth | `setupAudioSession`, `begin/endLibraryPlayback`, часть `ButtonHaptics` |
-| MediaStore | папки профилей, защита файлов, список, удаление, замена, миграции, staging, миниатюры, поток изменений | `enum VideoLibrary`, `ThumbnailCache`, `VideoLibrary.didChange` |
-| EditService | экспорт правок видео, полноразмерное фото через ImageIO с метаданными, отменяемые задачи | `saveEditedVideo`, `saveEditedPhoto`, `renderedImage` |
-| Import / Export | PhotoKit: импорт с прогрессом, экспорт в скрытый альбом | `LibraryImport`, `importResource`, `exportToHiddenPhotos` |
-| ExternalDisplay | сцена ТВ, показывает то, что сказано в модели | `ViewController+Television`, `CameraDisplayDelegate` |
+| `App/AppEnvironment` | собирает сервисы один раз (`AppDelegate.environment` = `AppEnvironment.live()`) | main |
+| `App/AppCoordinator` (+`+Presentation`) | навигация: оверлеи, медиатека, плеер, экран PIN; реакция на блокировку; чёрная шторка | main |
+| `App/AppRoute` | чистая машина маршрутов, покрыта тестами | — |
+| `Access/AccessSession` | состояние `locked` / `unlocked(ProfileID)`, проверка PIN, лимит попыток, автоблокировка через 5 с в фоне | main (хеширование в `Task.detached`) |
+| `Access/KeychainAccessStorage` | хеши PIN и счётчик ошибок в Keychain (за протоколом `AccessStorage`) | вызывающий |
+| `Access/PINCredential`, `PINAttemptPolicy` | PBKDF2-SHA256 с солью; задержки после ошибок | — |
+| `Library/MediaStore` → `FileMediaStore` (+`+Import`, `+Edits`) | папки профилей, список, удаление, staging, импорт из Фото, экспорт в скрытый альбом, правки, поток `MediaChange` | потокобезопасен (`NSLock`), файловая работа на потоке вызывающего — звать не с главного |
+| `Audio/AudioSessionService` | единственный, кто настраивает `AVAudioSession`: режимы `recording` / `playbackWhileRecording` / `playback`, выбор Bluetooth-входа, хаптика во время записи | своя очередь `audio.session.queue` |
+| `Camera/CaptureEngine` | `AVCaptureSession`: разрешения, входы/выходы, качество, зум, смена камеры с откатом, прерывания, `mediaServicesWereReset`, пауза под просмотр; наружу `AsyncStream<CaptureState>` | `sessionQueue` |
+| `Camera/RecordingPipeline` (+`RecordingWriter`) | запись как значение `Recording(url, profile)`; writer, рендер кадра, фоновый прогрев | `writerQueue`, `prewarmQueue`; флаги под `NSLock` |
+| `Display/ExternalDisplayService` | модель `ExternalDisplayContent` для ТВ (камера / фото / видео + вьюпорт + поворот), включение сцены ТВ | main |
+| `Display/CameraFrameSink` | кадры камеры на ТВ без `sync` с главного | `NSLock` |
+| `Editor/EditService` (+`PhotoRenderer`, `VideoEditComposition`) | сохранение правок: фото в полном разрешении через ImageIO с метаданными, отменяемый экспорт видео | `Task.detached`, отмена через отмену задачи |
+| `Camera/ViewController` (+`+Capture`, `+Television`) | экран камеры: превью, кнопки, приём кадров (`videoOutputQueue`, `audioOutputQueue`) и раздача их в `RecordingPipeline` и `CameraFrameSink` | main + очереди вывода |
+| `Library/VideoLibraryViewController` (+`+Chrome`, `+Selection`, `+Actions`, `+Playback`) | сетка медиатеки; список и выбор в `LibraryGridModel` (чистая модель с тестами) | main |
+| `Library/LibraryPaging`, `PhotoViewController`, `LibraryPlayerViewController` | просмотр и листание по URL файла | main |
+| `Library/LibraryPasswordController` | экран PIN, проверку делает `AccessSession.submit` | main |
+| `Editor/PhotoEditor`, `VideoEditorViewController` | редакторы; профиль берут из папки файла (`media.profile(owning:)`) | main |
 
-## Поток данных: запись
-Кнопка → модель экрана камеры → берёт `ProfileID` у `AccessSession` (отказ, если заблокировано) →
-`RecordingPipeline` создаёт запись с этим профилем, берёт кадры у `CaptureEngine` →
-по остановке `MediaStore.save(file, profile)` в профиль, с которым запись началась →
-`MediaStore` публикует изменение, медиатека слушает только свой профиль.
+## Зависимости
+Сверху вниз, без обратных ссылок:
+
+```
+SceneDelegate ─▶ AppCoordinator ─▶ экраны (камера, медиатека, просмотр, редакторы, PIN)
+                       │                        │
+                       └──────▶ AppEnvironment ◀┘
+                                     │
+   AccessSession ─▶ AccessStorage (Keychain)
+   CaptureEngine ─▶ AudioSessionService
+   RecordingPipeline ─▶ MediaStore ◀─ EditService
+   ExternalDisplayService ─▶ CameraFrameSink
+```
+
+- Сервисы не знают про экраны и координатор. UIKit в сервисах: `ExternalDisplayService` работает со сценой
+  и `CameraDisplayView`; `MediaStore` принимает `NSItemProvider` / `PHAsset`.
+- Экраны не ищут друг друга: открытие и закрытие идёт через `AppCoordinator`.
+  `showAppOverlay` / `closeAppOverlay` находят координатор через сцену окна.
 
 ## Правила потоков
-- UI и модели экранов — `@MainActor`.
-- `AccessSession`, `MediaStore`, `EditService` — actor.
-- `CaptureEngine` и `RecordingPipeline` на своих серийных очередях (требование AVFoundation),
-  наружу только `Sendable`-состояния. Никаких `queue.sync` с главного потока.
-- Зависимости собираются в `AppEnvironment` в `SceneDelegate` и передаются в конструкторы.
-  Синглтоны и статика уходят, протоколы сервисов позволяют подменять их в тестах.
+- UI, `AppCoordinator`, `AccessSession`, `ExternalDisplayService`, `AppEnvironment` — `@MainActor`.
+- `AVCaptureSession` меняется только на `CaptureEngine.sessionQueue`.
+- Состояние writer — только на `RecordingPipeline.writerQueue`. Главный поток читает лишь
+  `isRecording` (флаг под `NSLock`); `queue.sync` с главного потока нет нигде.
+- `AVAudioSession` настраивает только `AudioSessionService` на своей очереди; `activate` ненадолго
+  блокирует вызывающую очередь — звать не с главного.
+- `FileMediaStore` и `EditService` — `Sendable`-классы, не actor: тяжёлую работу запускать в `Task.detached`.
+- Completion-колбэки сервисов приходят на main (`@MainActor` в сигнатуре).
+- Swift 5, `SWIFT_STRICT_CONCURRENCY = minimal`; `@unchecked Sendable` держится на очередях и замках выше.
 
-## План миграции (каждый шаг — отдельный коммит, приложение работает после каждого)
-1. Страховка: юнит-тесты на чистую логику, предупреждения конкуренции `minimal` без смены Swift 5.
-2. AccessSession: профиль, блокировка, таймер; PIN как хеш с солью в Keychain; `ProfileID` явным параметром.
-3. MediaStore: экземпляр за протоколом, методы принимают `ProfileID`, типизированный поток вместо
-   `NotificationCenter`, очистка и восстановление `RecordingStaging` при запуске.
-4. AudioSessionService.
-5. CaptureEngine: смена камеры с откатом, поток состояний (готов, работает, прерван, ошибка).
-6. RecordingPipeline: фрагментированная запись, стоп в фоне, каждая запись знает профиль и URL.
-   (Фоновый прогрев writer и `CIContext` уже сделан в 1cdac5a.)
-7. ExternalDisplayService.
-8. AppCoordinator: машина состояний Locked → Camera → Library → Viewer → Editor, шторка при `sceneWillResignActive`.
-9. Экраны медиатеки: разделить `VideoLibraryViewController`, редакторы через `EditService`.
-10. Swift 6: локальные Swift-пакеты, переводить по одному, начиная с MediaStore и AccessSession.
+## Поток данных: запись
+1. Кнопка (или кнопка наушников) → `ViewController.startRecording`.
+2. Профиль берётся один раз: `access.currentProfile`; под замком он `nil` → запись не стартует.
+3. `RecordingPipeline.start(profile:)` → `media.recordingURL(for:)` даёт файл
+   `RecordingStaging/rec-<profile>-<UUID>.mp4`; создаётся `Recording(url, profile)`.
+4. Кадры с `videoOutputQueue` / `audioOutputQueue` → `appendVideo` / `appendAudio`; writer пишет
+   фрагментированный mp4 (`movieFragmentInterval` 2 с).
+5. `stop(save:)` → `media.saveRecording(url, to: recording.profile)` — в профиль, с которым запись началась,
+   даже если приложение успело заблокироваться. Уход в фон останавливает и сохраняет запись.
+6. `MediaStore` публикует `MediaChange(profile:)`; сетка слушает `changes()` и реагирует только на свой профиль.
 
-Шаги 2–4 первыми закрывают баги 1, 2 и 4.
+## Поток данных: импорт
+1. Координатор открывает медиатеку с `profile: ProfileID` из `access.currentProfile`.
+2. `LibraryImport.importPickerResults` фиксирует `profile` в начале импорта.
+3. По файлу: `media.importAsset(_:into: profile)` (PhotoKit) или `importProvider(_:into: profile)`;
+   после каждого файла — `MediaChange`, сетка обновляется.
+4. Блокировка отменяет задачу импорта между файлами; уже импортированные файлы остаются.
+
+## Правки
+Редактор берёт профиль из папки файла (`media.profile(owning:)`) и вызывает `EditService.savePhoto` / `saveVideo`.
+Результат рендерится в scratch-файл (`media.editingURL`), затем `addEdited` (новый файл) или `replaceOriginal`
+(замена с сохранением дат; при смене формата файл переименовывается). `MediaChange.replaced` сообщает
+старый → новый URL: ячейка, открытый просмотр и плеер перечитывают файл. Отмена не оставляет файлов.
+
+## Навигация
+`AppRoute`: `Locked → Camera → Library → Viewer → Editor` и обратно по одному шагу; `lock` разрешён из любого
+состояния и ведёт в `Locked`. Алерты и пикеры лежат поверх маршрута и его не меняют.
+Все экраны — дочерние контроллеры камеры поверх превью (камера держит свой слой, ТВ — свою сцену).
+
+Блокировка (`AccessSession` → `locked`, в том числе автоблокировка после 5 с в фоне): координатор сразу закрывает
+медиатеку, просмотрщики, редакторы и алерты, вызывает `cancelPendingWork()` у экранов с `PendingWorkCancelling`
+(загрузка, действия, импорт, экспорт/сохранение) и показывает экран PIN.
+На `sceneWillResignActive` окно закрывает чёрная шторка, снимается на `sceneDidBecomeActive`.
+Кнопка наушников под замком только останавливает идущую запись.
+
+## Хранение
+- `Application Support/Accounts/<owner|guest>/` — файлы профилей (`ProfileID.storageName`, имена не менять).
+- `Application Support/RecordingStaging/` — идущие записи и scratch-файлы правок и импорта.
+  При запуске `recoverStaging` (из `SceneDelegate`, в фоне): `rec-<profile>-*.mp4`, который воспроизводится,
+  переносится в свой профиль, остальное удаляется (`StagingRecovery`).
+- Старая папка `Videos` переносится в профиль владельца; миграция отмечается выполненной только после успеха.
+- Защита файлов `completeUnlessOpen`; папки остаются в бэкапе (`isExcludedFromBackup = false`).
+- PIN: только хеши PBKDF2-SHA256 (100 000 итераций, соль) в Keychain,
+  `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. Первый запуск засевает хеши прежних кодов; после входа
+  хеш пересчитывается с новой солью. Ошибки: 4 попытки свободно, затем 30 с, 1, 5, 15, 60 мин.
+
+## Внешний экран (ТВ)
+Камера регистрирует аксессуарную сцену (`registerSceneAccessory(.externalNonInteractive)`, делегат
+`CameraDisplayDelegate`), которая подключает `CameraDisplayView` к `ExternalDisplayService`.
+Экраны меняют только модель (`showCamera` / `showPhoto` / `showVideo`, вьюпорт, поворот), сцена перерисовывается
+из неё. Включена ли сцена — считается из модели и того, открыта ли медиатека. Кадры камеры идут через
+`CameraFrameSink`, который на паузе, пока на ТВ фото или видео.
+
+## Тесты
+Swift Testing в `JustCameraTests/`: геометрия, `AccessSession` и PIN, `FileMediaStore` на временной папке,
+`AppRoute`, `LibraryGridModel`, `RecordingPipeline` (кадры → воспроизводимый файл), `EditService`, `PhotoRenderer`,
+`ExternalDisplayService`. Камеру, Bluetooth, ТВ и Keychain на устройстве проверяет человек.
+
+## Отложено
+Шаг 10 плана (Swift 6 и локальные Swift-пакеты по модулям) отложен решением владельца (2026-12-10).
+Код остаётся на Swift 5 с `SWIFT_STRICT_CONCURRENCY = minimal`.
