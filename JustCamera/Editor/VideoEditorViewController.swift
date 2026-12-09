@@ -38,7 +38,7 @@ final class VideoEditorViewController: UIViewController {
     private let timeLabel = UILabel()
     private let trimControl = TrimControlView()
     private let rangeLabel = UILabel()
-    private let aspectControl = UISegmentedControl(items: ["Оригинал", "16:9", "9:16", "1:1", "4:3", "3:4"])
+    private let aspectControl = UISegmentedControl(items: ["Оригинал", "Экран", "16:9", "9:16", "1:1", "4:3", "3:4"])
     private let soundSwitch = UISwitch()
     private let trimContainer = UIStackView()
     private let cropContainer = UIStackView()
@@ -499,10 +499,14 @@ final class VideoEditorViewController: UIViewController {
                     toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
+    /// Size of the screen this editor is shown on, for the «Экран» crop preset.
+    private var screenSize: CGSize { view.window?.windowScene?.screen.bounds.size ?? view.bounds.size }
+
     @objc private func aspectChanged() {
         ButtonHaptics.shared.play()
         let ratios: [CGFloat] = [
             orientedSize.height > 0 ? orientedSize.width / orientedSize.height : 1,
+            CropGeometry.screenRatio(screen: screenSize, matching: orientedSize),
             16.0 / 9.0, 9.0 / 16.0, 1, 4.0 / 3.0, 3.0 / 4.0
         ]
         let index = aspectControl.selectedSegmentIndex

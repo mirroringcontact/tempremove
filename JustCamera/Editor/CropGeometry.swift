@@ -39,6 +39,15 @@ enum CropGeometry {
         return result
     }
 
+    /// The device screen's aspect ratio (long side / short side), turned to match the media:
+    /// landscape for landscape or square media, portrait for portrait media.
+    static func screenRatio(screen: CGSize, matching media: CGSize) -> CGFloat {
+        let long = max(screen.width, screen.height)
+        let short = min(screen.width, screen.height)
+        guard short > 0 else { return 1 }
+        return media.height > media.width ? short / long : long / short
+    }
+
     /// Largest rect with `ratio` that fits `media`, centered on `center`, clamped inside.
     static func aspectRect(ratio: CGFloat, center: CGPoint, in media: CGRect) -> CGRect {
         var width = media.width
