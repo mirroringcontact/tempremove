@@ -5,10 +5,12 @@ import Foundation
 final class AppEnvironment {
     let access: AccessSession
     let media: MediaStore
+    let audio: AudioSessionService
 
-    init(access: AccessSession, media: MediaStore) {
+    init(access: AccessSession, media: MediaStore, audio: AudioSessionService = .shared) {
         self.access = access
         self.media = media
+        self.audio = audio
     }
 
     static func live() -> AppEnvironment {

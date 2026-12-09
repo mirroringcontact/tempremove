@@ -4,20 +4,25 @@ import Foundation
 
 @MainActor
 final class ButtonHaptics {
-    static let shared = ButtonHaptics()
+    static let shared = ButtonHaptics(audio: .shared)
 
-    private let audioQueue = DispatchQueue(label: "button.haptics.audio")
+    private let audio: AudioSessionService
     private var engine: CHHapticEngine?
 
-    private init() {}
+    private init(audio: AudioSessionService) {
+        self.audio = audio
+    }
 
     func play() {
-        audioQueue.async {
-            do {
-                try AVAudioSession.sharedInstance().setAllowHapticsAndSystemSoundsDuringRecording(true)
-                DispatchQueue.main.async { self.playImpulse() }
-            } catch {
-                print("Cannot enable button haptics: \(error)")
+        audio.allowHapticsDuringRecording { error in
+            DispatchQueue.main.async {
+                if let error {
+                    #if DEBUG
+                    print("Cannot enable button haptics: \(error)")
+                    #endif
+                    return
+                }
+                ButtonHaptics.shared.playImpulse()
             }
         }
     }
@@ -29,7 +34,7 @@ final class ButtonHaptics {
             if let engine {
                 current = engine
             } else {
-                current = try CHHapticEngine(audioSession: AVAudioSession.sharedInstance())
+                current = try CHHapticEngine(audioSession: audio.audioSession)
                 current.playsHapticsOnly = true
                 current.isAutoShutdownEnabled = true
                 current.resetHandler = { [weak self] in

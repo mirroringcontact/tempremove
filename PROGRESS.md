@@ -33,12 +33,16 @@
   выполненной только после успеха. Записи в staging называются `rec-<profile>-<UUID>.mp4`; при запуске
   `recoverStaging` переносит воспроизводимые записи в их профиль, остальное удаляет (баг 12).
   Изменение поведения: при импорте сетка обновляется после каждого файла, а не в конце.
+- Миграция, шаг 4: `Audio/AudioSessionService` (общий, `AppEnvironment.audio`) — единственный, кто настраивает
+  `AVAudioSession`: режимы `recording` / `playbackWhileRecording` / `playback`, выбор Bluetooth/AirPods-входа
+  по смене маршрута (только в режиме записи), флаг хаптики. Захват и `ButtonHaptics` ходят через него.
+  Проверить на iPhone: AirPods как микрофон, хаптика кнопок во время записи, звук видео в медиатеке.
 
 ## В работе
 - Миграция по плану Docs/ARCHITECTURE.md, по коммиту на шаг прямо в master (так решил владелец 2026-12-09).
 
 ## Следующие шаги (по плану миграции из Docs/ARCHITECTURE.md)
-4. AudioSessionService. 5. CaptureEngine. 6. RecordingPipeline. 7. ExternalDisplayService.
+5. CaptureEngine. 6. RecordingPipeline. 7. ExternalDisplayService.
 8. AppCoordinator. 9. Экраны медиатеки + EditService. 10. Swift 6 по модулям.
 
 ## Решения

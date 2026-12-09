@@ -111,7 +111,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         cameraHold.delaysTouchesBegan = false
         flipButton.addGestureRecognizer(cameraHold)
         setupRemoteControlEvents()
-        observeAudioRouteChanges()
         installQualityTitle()
         setupCaptureSession()
     }

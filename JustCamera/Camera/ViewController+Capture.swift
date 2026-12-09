@@ -6,68 +6,20 @@ import UIKit
 
 extension ViewController {
 
+    var audio: AudioSessionService { environment.audio }
+
     func setupAudioSession() {
         do {
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .videoRecording,
-                                    options: [.allowBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay])
-            try session.setAllowHapticsAndSystemSoundsDuringRecording(true)
-            try session.setActive(true)
-            useBluetoothInputIfAvailable()
+            try audio.activate(.recording)
         } catch {
+            #if DEBUG
             print("Audio session setup error: \(error)")
+            #endif
         }
     }
 
     func setupRemoteControlEvents() {
         UIApplication.shared.beginReceivingRemoteControlEvents()
-    }
-
-    func observeAudioRouteChanges() {
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(audioRouteChanged),
-            name: AVAudioSession.routeChangeNotification,
-            object: nil
-        )
-
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(audioRouteChanged),
-            name: AVAudioSession.availableInputsChangeNotification,
-            object: nil
-        )
-    }
-
-    @objc
-    func audioRouteChanged() {
-        sessionQueue.async { [weak self] in
-            guard let self, !self.isLibraryPlaybackActive else { return }
-            self.useBluetoothInputIfAvailable()
-        }
-    }
-
-    func useBluetoothInputIfAvailable() {
-        let session = AVAudioSession.sharedInstance()
-
-        guard let bluetoothInput = session.availableInputs?.first(where: isAirPodsPort) else {
-//            print("Bluetooth input is not available. Current route: \(session.currentRoute)")
-            return
-        }
-
-        do {
-            try session.setPreferredInput(bluetoothInput)
-            print("Using Bluetooth input: \(bluetoothInput)")
-        } catch {
-            print("Preferred Bluetooth input error: \(error)")
-        }
-    }
-
-    func isAirPodsPort(_ port: AVAudioSessionPortDescription) -> Bool {
-        port.portName.localizedCaseInsensitiveContains("AirPods") ||
-        port.portType == .bluetoothA2DP ||
-        port.portType == .bluetoothHFP ||
-        port.portType == .bluetoothLE
     }
 
     /*
@@ -214,20 +166,18 @@ extension ViewController {
     }
 
     func beginLibraryPlayback(completion: @escaping (Error?) -> Void) {
+        let audio = audio
         sessionQueue.async {
             self.isLibraryPlaybackActive = true
             let isRecording = self.writerQueue.sync { self.isRecording }
             self.didSuspendCaptureForPlayback = !isRecording
             do {
-                let audio = AVAudioSession.sharedInstance()
                 if isRecording {
-                    try audio.setCategory(.playAndRecord, mode: .videoRecording,
-                                          options: [.allowBluetoothHFP, .allowBluetoothA2DP, .allowAirPlay])
+                    try audio.activate(.playbackWhileRecording)
                 } else {
                     self.captureSession.stopRunning()
-                    try audio.setCategory(.playback, mode: .moviePlayback)
+                    try audio.activate(.playback)
                 }
-                try audio.setActive(true)
                 DispatchQueue.main.async { completion(nil) }
             } catch {
                 self.endLibraryPlayback()
@@ -237,10 +187,14 @@ extension ViewController {
     }
 
     func endLibraryPlayback() {
+        let audio = audio
         sessionQueue.async {
             guard self.isLibraryPlaybackActive else { return }
             self.isLibraryPlaybackActive = false
-            guard self.didSuspendCaptureForPlayback else { return }
+            guard self.didSuspendCaptureForPlayback else {
+                audio.endPlaybackWhileRecording()
+                return
+            }
             self.didSuspendCaptureForPlayback = false
             self.setupAudioSession()
             if !self.captureSession.isRunning && !self.captureSession.isInterrupted {
