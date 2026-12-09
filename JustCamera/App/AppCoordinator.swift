@@ -119,6 +119,7 @@ final class AppCoordinator {
             libraryController?.presentedViewController?.dismiss(animated: false)
             for controller in overlays { controller.presentedViewController?.dismiss(animated: false) }
         }
+        display.setLocked(true)
         let password = LibraryPasswordController(access: access)
         password.allowsCancel = false
         password.onSubmit = { [weak self] _ in self?.didUnlock() }
@@ -132,6 +133,7 @@ final class AppCoordinator {
             && profileUnderLock == access.currentProfile
         profileUnderLock = nil
         if keepsScreens {
+            display.setLocked(false)
             host?.refreshInterfaceOrientation()
             return
         }
@@ -141,6 +143,7 @@ final class AppCoordinator {
             apply(.lock)
         }
         apply(.unlocked)
+        display.setLocked(false)
         host?.endLibraryPlayback()
         host?.resumeCaptureSession()
         host?.becomeFirstResponder()

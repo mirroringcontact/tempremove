@@ -9,6 +9,9 @@ final class ExternalDisplayService {
 
     private(set) var content = ExternalDisplayContent.camera
     private var isLibraryOpen = false
+    /// While the lock screen is up the TV shows the camera; `content` is kept for after unlock.
+    private var isLocked = false
+    private var shown: ExternalDisplayContent { isLocked ? .camera : content }
     private var registration: UISceneAccessoryRegistration?
     private weak var surface: CameraDisplayView?
     private var savedOverscan: UIScreen.OverscanCompensation?
@@ -24,6 +27,16 @@ final class ExternalDisplayService {
     func attach(_ registration: UISceneAccessoryRegistration?) {
         self.registration = registration
         updateRegistration()
+    }
+
+    /// Hides library media on the TV while the app is locked and brings it back after unlock.
+    func setLocked(_ locked: Bool) {
+        guard locked != isLocked else { return }
+        isLocked = locked
+        if locked { restoreOverscan() }
+        frames.setPaused(shown.showsLibraryMedia)
+        updateRegistration()
+        render()
     }
 
     func setLibraryOpen(_ open: Bool) {
@@ -67,6 +80,7 @@ final class ExternalDisplayService {
     func updateViewport(_ normalized: CGRect) {
         guard content.showsLibraryMedia else { return }
         content.viewport = normalized
+        guard !isLocked else { return }
         switch content.media {
         case .photo: surface?.setPhotoViewport(normalized)
         case .video: surface?.setVideoViewport(normalized)
@@ -77,24 +91,26 @@ final class ExternalDisplayService {
     func updateVideoRotation(_ quarterTurns: Int) {
         guard case .video = content.media else { return }
         content.quarterTurns = quarterTurns
+        guard !isLocked else { return }
         surface?.setVideoRotation(quarterTurns)
     }
 
     // MARK: Rendering
 
     private func presentLibraryMedia() {
-        frames.setPaused(true)
+        frames.setPaused(shown.showsLibraryMedia)
         updateRegistration()
         render()
     }
 
     private func updateRegistration() {
-        registration?.isEnabled = ExternalDisplayContent.sceneEnabled(content: content, isLibraryOpen: isLibraryOpen)
+        registration?.isEnabled = isLocked
+            || ExternalDisplayContent.sceneEnabled(content: content, isLibraryOpen: isLibraryOpen)
     }
 
     private func render() {
         guard let surface else { return }
-        switch content.media {
+        switch shown.media {
         case .camera:
             surface.showCamera()
         case .photo(let image):
