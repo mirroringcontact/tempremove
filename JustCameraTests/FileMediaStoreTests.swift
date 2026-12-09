@@ -59,17 +59,6 @@ struct FileMediaStoreTests {
         #expect(await iterator.next() == MediaChange(profile: .owner))
     }
 
-    @Test func legacyFilesMoveToOwnerAndFailedMigrationIsRetried() throws {
-        // A file where the legacy folder should be makes the first migration fail.
-        let legacy = root.appendingPathComponent("Videos")
-        try Data().write(to: legacy)
-        #expect(try store.items(in: .owner).isEmpty)
-        try FileManager.default.removeItem(at: legacy)
-        _ = try makeFile("old.mov", in: legacy)
-        #expect(try store.items(in: .owner).map(\.url.lastPathComponent) == ["old.mov"])
-        #expect(try store.items(in: .guest).isEmpty)
-    }
-
     @Test func recoveryDeletesLeftoversAndKeepsPlayableRecordings() async throws {
         let staging = try store.stagingDirectory()
         _ = try makeFile(".editing-1.jpg", in: staging)

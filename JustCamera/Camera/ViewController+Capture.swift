@@ -14,6 +14,11 @@ extension ViewController {
     /// Hands the sample outputs to this controller and starts the camera. Results arrive in `captureStates`.
     func setupCaptureSession() {
         capture.isRecording = { [recorder] in recorder.isRecording }
+        // The writer failed mid-recording: stop now, so the user sees it at once and keeps what was written.
+        recorder.onWriterFailure = { [weak self] _ in
+            guard let self, recorder.isRecording else { return }
+            stopRecording(isNeedToSaveToFile: true)
+        }
         frameSink = display.frames
         let states = capture.states
         captureStateTask = Task { [weak self] in
@@ -112,6 +117,11 @@ extension ViewController {
             switch result {
             case .success(.saved):
                 showAlert("no")
+            case .success(.savedUntilFailure(let details)):
+                showAlert("no")
+                presentRecordingError(NSError(domain: "Recording", code: 4, userInfo: [
+                    NSLocalizedDescriptionKey: "Запись прервалась, сохранено до момента ошибки.\n\(details)"
+                ]))
             case .success(.discarded):
                 darkView.alpha = 0
             case .failure(let error):

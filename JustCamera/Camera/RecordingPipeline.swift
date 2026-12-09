@@ -13,9 +13,20 @@ final class RecordingPipeline: @unchecked Sendable {
     enum Outcome: Equatable, Sendable {
         case saved
         case discarded
+        /// The writer failed mid-recording; what was written before the failure is saved.
+        /// `details` names the writer error.
+        case savedUntilFailure(details: String)
+    }
+
+    /// Called on main once per recording when the writer fails while recording.
+    /// The owner should stop the recording; `stop` then keeps what was written.
+    var onWriterFailure: (@MainActor (Error) -> Void)? {
+        get { lock.withLock { failureHandler } }
+        set { lock.withLock { failureHandler = newValue } }
     }
 
     private let media: MediaStore
+    private let isPlayable: @Sendable (URL) async -> Bool
     private let writerQueue = DispatchQueue(label: "camera.writer.queue")
     private let prewarmQueue = DispatchQueue(label: "camera.prewarm.queue", qos: .userInitiated)
     private let context = CIContext(options: [.cacheIntermediates: false])
@@ -26,13 +37,21 @@ final class RecordingPipeline: @unchecked Sendable {
     private var rotationDegrees: CGFloat = 0
     private var previewAspect: CGFloat = 16.0 / 9.0
     private var didStartPrewarm = false
+    private var failureHandler: (@MainActor (Error) -> Void)?
 
     // Accessed only on writerQueue.
     private var current: Recording?
     private var active: RecordingWriter?
+    private var audioFormat: RecordingAudioFormat?
+    private var didReportFailure = false
+    /// Presentation times of the last appended video frame and audio buffer. A sample that does not
+    /// move forward (it happens right after a camera switch) fails the writer, so it is skipped.
+    private var lastVideoTime = CMTime.invalid
+    private var lastAudioTime = CMTime.invalid
 
-    init(media: MediaStore) {
+    init(media: MediaStore, isPlayable: @escaping @Sendable (URL) async -> Bool = FileMediaStore.isPlayableVideo) {
         self.media = media
+        self.isPlayable = isPlayable
     }
 
     /// Cheap and safe from any thread.
@@ -54,6 +73,10 @@ final class RecordingPipeline: @unchecked Sendable {
             active?.writer.cancelWriting()
             current = recording
             active = nil
+            audioFormat = nil
+            didReportFailure = false
+            lastVideoTime = .invalid
+            lastAudioTime = .invalid
         }
         return recording
     }
@@ -68,10 +91,17 @@ final class RecordingPipeline: @unchecked Sendable {
             let writer = active
             current = nil
             active = nil
+            audioFormat = nil
+            lastVideoTime = .invalid
+            lastAudioTime = .invalid
             func finish(_ result: Result<Outcome, Error>) {
                 DispatchQueue.main.async { completion(result) }
             }
             guard let writer, writer.writer.status == .writing else {
+                if let writer, writer.writer.status == .failed, save {
+                    keepUntilFailure(recording, error: writer.writer.error, completion: completion)
+                    return
+                }
                 writer?.writer.cancelWriting()
                 try? FileManager.default.removeItem(at: recording.url)
                 finish(save ? .failure(Self.error(1, "Не удалось записать видео. Попробуйте ещё раз.")) : .success(.discarded))
@@ -96,6 +126,60 @@ final class RecordingPipeline: @unchecked Sendable {
                 }
             }
         }
+    }
+
+    /// The writer failed: the fragmented file still plays up to the last fragment, so keep it
+    /// in the recording's profile when it does, and delete it when it does not.
+    private func keepUntilFailure(_ recording: Recording, error: Error?,
+                                  completion: @escaping @MainActor (Result<Outcome, Error>) -> Void) {
+        let details = Self.details(of: error)
+        #if DEBUG
+        print("Recording writer failed: \(details)")
+        #endif
+        let media = media
+        let isPlayable = isPlayable
+        Task.detached {
+            let result: Result<Outcome, Error>
+            do {
+                guard await isPlayable(recording.url) else {
+                    try? FileManager.default.removeItem(at: recording.url)
+                    throw Self.error(1, "Не удалось записать видео. Попробуйте ещё раз.\n\(details)")
+                }
+                try media.saveRecording(recording.url, to: recording.profile)
+                result = .success(.savedUntilFailure(details: details))
+            } catch {
+                result = .failure(error)
+            }
+            await completion(result)
+        }
+    }
+
+    /// Whether a sample at `time` may follow one at `last` (invalid: nothing appended yet).
+    static func advances(_ time: CMTime, after last: CMTime) -> Bool {
+        guard time.isValid else { return false }
+        return !last.isValid || CMTimeCompare(time, last) > 0
+    }
+
+    /// Runs on writerQueue. Tells the owner once per recording that the writer failed.
+    private func reportFailure(of writer: RecordingWriter) {
+        guard !didReportFailure, current != nil else { return }
+        didReportFailure = true
+        let error = writer.writer.error ?? Self.error(3, "Запись видео прервалась.")
+        #if DEBUG
+        print("Recording writer failed while recording: \(Self.details(of: error))")
+        #endif
+        let handler = onWriterFailure
+        DispatchQueue.main.async { handler?(error) }
+    }
+
+    /// Domain and code of `error` and of its underlying error, for alerts and logs.
+    static func details(of error: Error?) -> String {
+        guard let error = error as NSError? else { return "Причина неизвестна." }
+        var text = "\(error.localizedDescription) (\(error.domain) \(error.code)"
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+            text += "; \(underlying.domain) \(underlying.code)"
+        }
+        return text + ")"
     }
 
     private static func error(_ code: Int, _ text: String) -> NSError {
@@ -144,6 +228,12 @@ final class RecordingPipeline: @unchecked Sendable {
             writer = made
         }
 
+        if writer.writer.status == .failed {
+            writerQueue.async { [self] in
+                if active?.writer === writer.writer { reportFailure(of: writer) }
+            }
+            return
+        }
         guard writer.writer.status == .writing,
               writer.videoInput.isReadyForMoreMediaData,
               let source = CMSampleBufferGetImageBuffer(sampleBuffer),
@@ -157,20 +247,46 @@ final class RecordingPipeline: @unchecked Sendable {
         writerQueue.sync {
             guard current == snapshot.recording, active?.writer === writer.writer,
                   writer.writer.status == .writing, writer.videoInput.isReadyForMoreMediaData else { return }
-            if !writer.adaptor.append(destination, withPresentationTime: presentationTime) {
+            guard Self.advances(presentationTime, after: lastVideoTime) else {
                 #if DEBUG
-                print("Recording frame append failed: \(String(describing: writer.writer.error))")
+                print("Skipping video frame: time \(presentationTime.seconds) does not advance past \(lastVideoTime.seconds)")
                 #endif
+                return
+            }
+            if writer.adaptor.append(destination, withPresentationTime: presentationTime) {
+                lastVideoTime = presentationTime
+            } else if writer.writer.status == .failed {
+                reportFailure(of: writer)
             }
         }
     }
 
-    /// Call for every microphone buffer, on the audio output queue.
+    /// Call for every microphone buffer, on the audio output queue. Buffers whose format differs
+    /// from the recording's first one are skipped: a format change mid-file fails the writer.
     func appendAudio(_ sampleBuffer: CMSampleBuffer) {
+        let format = RecordingAudioFormat(sampleBuffer)
+        let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
         writerQueue.async { [self] in
             guard current != nil, let writer = active, writer.writer.status == .writing,
                   writer.audioInput.isReadyForMoreMediaData else { return }
-            writer.audioInput.append(sampleBuffer)
+            guard RecordingAudioFormat.accepts(format, first: audioFormat) else {
+                #if DEBUG
+                print("Skipping audio buffer: format \(String(describing: format)) differs from \(String(describing: audioFormat))")
+                #endif
+                return
+            }
+            guard Self.advances(time, after: lastAudioTime) else {
+                #if DEBUG
+                print("Skipping audio buffer: time \(time.seconds) does not advance past \(lastAudioTime.seconds)")
+                #endif
+                return
+            }
+            audioFormat = audioFormat ?? format
+            if writer.audioInput.append(sampleBuffer) {
+                lastAudioTime = time
+            } else if writer.writer.status == .failed {
+                reportFailure(of: writer)
+            }
         }
     }
 

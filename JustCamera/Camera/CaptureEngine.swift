@@ -30,6 +30,10 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         self.audio = audio
         (states, stateContinuation) = AsyncStream.makeStream(of: CaptureState.self, bufferingPolicy: .bufferingNewest(8))
         super.init()
+        // AudioSessionService owns the audio session. Left on, the capture session reconfigures it
+        // whenever inputs change (a camera switch picks another microphone setup), which changes the
+        // audio format mid-recording and fails the writer.
+        session.automaticallyConfiguresApplicationAudioSession = false
         videoOutput.alwaysDiscardsLateVideoFrames = true
         videoOutput.videoSettings = [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
