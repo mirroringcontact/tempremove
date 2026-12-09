@@ -9,12 +9,18 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Use this method to optionally configure and attach the UIWindow `window` to the provided UIWindowScene `scene`.
         // If using a storyboard, the `window` property will automatically be initialized and attached to the scene.
         // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
-        VideoLibrary.prepareStorage()
-        guard let windowScene = scene as? UIWindowScene, let window else { return }
-        if let camera = window.rootViewController as? ViewController,
-           let appDelegate = UIApplication.shared.delegate as? AppDelegate {
-            camera.environment = appDelegate.environment
+        guard let windowScene = scene as? UIWindowScene, let window,
+              let appDelegate = UIApplication.shared.delegate as? AppDelegate else { return }
+        let environment = appDelegate.environment
+        let media = environment.media
+        Task.detached(priority: .utility) {
+            media.prepare()
+            let report = await media.recoverStaging()
+            #if DEBUG
+            print("Staging recovery: \(report)")
+            #endif
         }
+        (window.rootViewController as? ViewController)?.environment = environment
         windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { _ in }
         let screen = windowScene.screen
         window.frame = windowScene.coordinateSpace.convert(screen.bounds, from: screen.coordinateSpace)

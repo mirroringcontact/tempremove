@@ -9,6 +9,7 @@ final class VideoEditorViewController: UIViewController {
     private let sourceURL: URL
     /// The profile that owns the source file, captured when the editor opens.
     private let profile: ProfileID?
+    private let media: MediaStore
     private let asset: AVURLAsset
     private let player = AVPlayer()
     private var timeObserver: Any?
@@ -37,14 +38,15 @@ final class VideoEditorViewController: UIViewController {
     private let savingOverlay = UIView()
     private let savingLabel = UILabel()
 
-    init(url: URL) {
+    init(url: URL, media: MediaStore) {
         sourceURL = url
-        profile = VideoLibrary.profile(owning: url)
+        self.media = media
+        profile = media.profile(owning: url)
         asset = AVURLAsset(url: url)
         super.init(nibName: nil, bundle: nil)
     }
 
-    required init?(coder: NSCoder) { fatalError("Use init(url:)") }
+    required init?(coder: NSCoder) { fatalError("Use init(url:media:)") }
 
     deinit {
         exportTask?.cancel()
@@ -496,10 +498,11 @@ final class VideoEditorViewController: UIViewController {
         let muted = !soundSwitch.isOn
         let url = sourceURL
         let profile = profile
+        let media = media
         exportTask = Task { [weak self] in
             do {
                 guard let profile else { throw CocoaError(.fileReadUnknown) }
-                try await VideoLibrary.saveEditedVideo(source: url, profile: profile, start: start, end: end,
+                try await media.saveEditedVideo(source: url, profile: profile, start: start, end: end,
                                                        crop: fullCrop ? nil : crop, muted: muted,
                                                        replacingOriginal: replacingOriginal) { progress in
                     DispatchQueue.main.async {

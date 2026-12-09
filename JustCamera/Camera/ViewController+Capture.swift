@@ -404,7 +404,7 @@ extension ViewController {
     func startRecording() -> Bool {
         guard let profile = access.currentProfile else { return false }
         do {
-            let url = try VideoLibrary.recordingURL()
+            let url = try environment.media.recordingURL(for: profile)
             // async: the main thread must not wait for writerQueue. The queue is FIFO,
             // so a later writerQueue.sync read on main still sees isRecording == true.
             writerQueue.async { [self] in
@@ -427,6 +427,7 @@ extension ViewController {
     }
 
     func stopRecording(isNeedToSaveToFile: Bool) {
+        let media = environment.media
         writerQueue.async { [weak self] in
             guard let self, self.isRecording else { return }
             self.isRecording = false
@@ -459,7 +460,7 @@ extension ViewController {
                             userInfo: [NSLocalizedDescriptionKey: "Не удалось завершить запись видео."])
                     }
                     if isNeedToSaveToFile {
-                        try VideoLibrary.save(url, to: profile)
+                        try media.saveRecording(url, to: profile)
                     } else {
                         try FileManager.default.removeItem(at: url)
                     }

@@ -4,6 +4,8 @@ final class PhotoViewController: UIViewController, UIScrollViewDelegate {
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     private var currentURL: URL
+    /// Set by the library before the viewer is shown.
+    var media: MediaStore!
     var isReadyToPage: Bool { scrollView.zoomScale <= 1.01 }
     private let scrollView = UIScrollView()
     private let imageView = UIImageView()
@@ -165,7 +167,7 @@ final class PhotoViewController: UIViewController, UIScrollViewDelegate {
         editButton.addAction(UIAction { [weak self] _ in
             ButtonHaptics.shared.play()
             guard let self else { return }
-            showAppOverlay(PhotoEditorViewController(url: currentURL))
+            showAppOverlay(PhotoEditorViewController(url: currentURL, media: media))
         }, for: .touchUpInside)
 
         view.addSubview(closeButton)

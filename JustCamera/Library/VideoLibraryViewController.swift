@@ -10,6 +10,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     var onClose: (() -> Void)?
     /// The profile this library shows. Fixed for the controller's lifetime.
     let profile: ProfileID
+    let media: MediaStore
+    var changesTask: Task<Void, Never>?
     let collectionView: UICollectionView
     let header = UIStackView()
     let footer = UIStackView()
@@ -61,8 +63,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     var autoScrollTimer: Timer?
     lazy var selectionPan = UIPanGestureRecognizer(target: self, action: #selector(dragSelection(_:)))
 
-    init(profile: ProfileID) {
+    init(profile: ProfileID, media: MediaStore) {
         self.profile = profile
+        self.media = media
         let layout = UICollectionViewFlowLayout()
         layout.minimumInteritemSpacing = 2
         layout.minimumLineSpacing = 2
@@ -70,7 +73,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         super.init(nibName: nil, bundle: nil)
     }
 
-    required init?(coder: NSCoder) { fatalError("Use init(profile:)") }
+    required init?(coder: NSCoder) { fatalError("Use init(profile:media:)") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -105,8 +108,13 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         message.numberOfLines = 0
         message.textColor = .secondaryLabel
         collectionView.backgroundView = message
-        NotificationCenter.default.addObserver(self, selector: #selector(reloadVideos),
-                                               name: VideoLibrary.didChange, object: nil)
+        let profile = profile
+        let changes = media.changes()
+        changesTask = Task { [weak self] in
+            for await change in changes where change.profile == profile {
+                self?.reloadVideos()
+            }
+        }
         reloadVideos()
     }
 
@@ -248,9 +256,10 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     @objc func reloadVideos() {
         loadingTask?.cancel()
         let profile = profile
+        let media = media
         loadingTask = Task { [weak self] in
             do {
-                let items = try await Task.detached { try VideoLibrary.videos(in: profile) }.value
+                let items = try await Task.detached { try media.items(in: profile) }.value
                 guard !Task.isCancelled, let self else { return }
                 applyItems(items)
             } catch {
@@ -374,6 +383,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     func presentPhoto(_ url: URL, at index: Int) {
         playbackIndex = index
         let controller = PhotoViewController(url: url)
+        controller.media = media
         photoViewer = controller
         showAppOverlay(controller)
         attachPaging(to: controller.view)
@@ -385,6 +395,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         playbackCamera = camera
         playbackIndex = index
         let controller = LibraryPlayerViewController()
+        controller.media = media
         videoViewer = controller
         let player = AVPlayer(url: video.url)
         player.allowsExternalPlayback = true
@@ -452,6 +463,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     }
 
     deinit {
+        changesTask?.cancel()
         if let playbackEndObserver {
             NotificationCenter.default.removeObserver(playbackEndObserver)
         }
@@ -656,9 +668,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         isPerformingAction = true
         actionStatus = "Сохранение…"
         updateSelectionControls()
-        actionTask = Task { [weak self] in
+        actionTask = Task { [weak self, media] in
             do {
-                try await VideoLibrary.exportToHiddenPhotos(urls)
+                try await media.exportToHiddenPhotos(urls)
                 guard let self else { return }
                 isPerformingAction = false
                 actionStatus = nil
@@ -696,14 +708,11 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         isPerformingAction = true
         actionStatus = "Удаление…"
         updateSelectionControls()
+        let media = media
+        let profile = profile
         actionTask = Task { [weak self] in
             let failures = await Task.detached {
-                var failures: [URL: String] = [:]
-                for url in urls {
-                    do { try FileManager.default.removeItem(at: url) }
-                    catch { failures[url] = error.localizedDescription }
-                }
-                return failures
+                media.delete(urls, from: profile)
             }.value
             guard let self else { return }
             isPerformingAction = false
@@ -716,7 +725,6 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
                 showResult("Не удалось удалить файлы (\(failures.count)).\n" +
                            (failures.values.first ?? ""))
             }
-            NotificationCenter.default.post(name: VideoLibrary.didChange, object: nil)
             actionTask = nil
         }
     }

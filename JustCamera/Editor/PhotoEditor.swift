@@ -8,6 +8,7 @@ final class PhotoEditorViewController: UIViewController {
     private let sourceURL: URL
     /// The profile that owns the source file, captured when the editor opens.
     private let profile: ProfileID?
+    private let media: MediaStore
     private var sourceImage: UIImage?
     private var quarterTurns = 0
     private var mode: Mode = .crop
@@ -24,13 +25,14 @@ final class PhotoEditorViewController: UIViewController {
     private let doneButton = UIButton(type: .system)
     private let savingOverlay = UIView()
 
-    init(url: URL) {
+    init(url: URL, media: MediaStore) {
         sourceURL = url
-        profile = VideoLibrary.profile(owning: url)
+        self.media = media
+        profile = media.profile(owning: url)
         super.init(nibName: nil, bundle: nil)
     }
 
-    required init?(coder: NSCoder) { fatalError("Use init(url:)") }
+    required init?(coder: NSCoder) { fatalError("Use init(url:media:)") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -348,12 +350,12 @@ final class PhotoEditorViewController: UIViewController {
         guard !isSaving, sourceImage != nil else { return }
         isSaving = true
         savingOverlay.isHidden = false
-        Task { [weak self, sourceURL, profile] in
+        Task { [weak self, sourceURL, profile, media] in
             let image = self?.renderedImage()
             do {
                 guard let image, let profile else { throw CocoaError(.fileReadUnknown) }
                 try await Task.detached {
-                    try VideoLibrary.saveEditedPhoto(image, profile: profile,
+                    try media.saveEditedPhoto(image, profile: profile,
                                                      replacing: replacingOriginal ? sourceURL : nil)
                 }.value
                 guard let self else { return }

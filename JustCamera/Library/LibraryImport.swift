@@ -61,6 +61,7 @@ extension VideoLibraryViewController {
         updateSelectionControls()
         let assets = assetsByIdentifier(results.compactMap(\.assetIdentifier))
         let profile = profile
+        let media = media
         importTask = Task { [weak self] in
             var failures = 0
             var firstError: String?
@@ -81,9 +82,9 @@ extension VideoLibraryViewController {
                 }
                 do {
                     if let identifier = result.assetIdentifier, let asset = assets[identifier] {
-                        try await VideoLibrary.importItem(from: asset, into: profile, reportProgress: report)
+                        try await media.importAsset(asset, into: profile, reportProgress: report)
                     } else {
-                        try await VideoLibrary.importProvider(result.itemProvider, into: profile, reportProgress: report)
+                        try await media.importProvider(result.itemProvider, into: profile, reportProgress: report)
                     }
                 } catch {
                     failures += 1
@@ -94,9 +95,6 @@ extension VideoLibraryViewController {
             isImporting = false
             importProgressObservation = nil
             shownImportKey = ""
-            if failures < results.count {
-                NotificationCenter.default.post(name: VideoLibrary.didChange, object: nil)
-            }
             updateSelectionControls()
             if failures > 0 {
                 showResult("Не удалось импортировать файлы (\(failures)).\n" + (firstError ?? ""))

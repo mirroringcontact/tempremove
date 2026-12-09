@@ -4,12 +4,16 @@ import Foundation
 @MainActor
 final class AppEnvironment {
     let access: AccessSession
+    let media: MediaStore
 
-    init(access: AccessSession) {
+    init(access: AccessSession, media: MediaStore) {
         self.access = access
+        self.media = media
     }
 
     static func live() -> AppEnvironment {
-        AppEnvironment(access: AccessSession(storage: KeychainAccessStorage()))
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return AppEnvironment(access: AccessSession(storage: KeychainAccessStorage()),
+                              media: FileMediaStore(root: support))
     }
 }

@@ -8,6 +8,8 @@ private final class FittedVideoView: UIView {
 }
 
 final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecognizerDelegate {
+    /// Set by the library before the player is shown.
+    var media: MediaStore!
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     var onClose: (() -> Void)?
@@ -134,7 +136,7 @@ final class LibraryPlayerViewController: AVPlayerViewController, UIGestureRecogn
         ButtonHaptics.shared.play()
         guard let url = (player?.currentItem?.asset as? AVURLAsset)?.url else { return }
         player?.pause()
-        showAppOverlay(VideoEditorViewController(url: url))
+        showAppOverlay(VideoEditorViewController(url: url, media: media))
     }
 
     private func syncChrome() {

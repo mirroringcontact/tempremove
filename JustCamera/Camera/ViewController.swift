@@ -227,7 +227,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     func presentLibrary() {
         guard libraryController == nil, !isLibraryTransitioning, overlays.isEmpty,
               let profile = access.currentProfile, let window = view.window else { return }
-        let library = VideoLibraryViewController(profile: profile)
+        let library = VideoLibraryViewController(profile: profile, media: environment.media)
         library.onClose = { [weak self] in self?.closeLibrary() }
         libraryController = library
         isLibraryTransitioning = true

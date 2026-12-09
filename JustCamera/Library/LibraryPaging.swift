@@ -274,6 +274,7 @@ extension VideoLibraryViewController {
             }
             playbackCamera = camera
             let controller = LibraryPlayerViewController()
+            controller.media = media
             videoViewer = controller
             let player = AVPlayer(url: url)
             player.allowsExternalPlayback = true
@@ -306,6 +307,7 @@ extension VideoLibraryViewController {
         } else {
             cameraCloseVideoForPaging()
             let controller = PhotoViewController(url: url)
+            controller.media = media
             photoViewer = controller
             showAppOverlay(controller, animated: false)
             if let image = MediaImage.load(url, maximumDimension: 4096) {
