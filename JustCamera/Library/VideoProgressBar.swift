@@ -2,9 +2,18 @@ import AVFoundation
 import UIKit
 
 /// A slider that jumps to the finger wherever the track is touched, not only on the thumb,
-/// and follows it while dragging.
+/// and follows it while dragging. Reports the scrub through closures: control events of a
+/// slider whose tracking is overridden do not reliably include the touch-up.
 private final class ScrubSlider: UISlider {
+    var onBegin: (() -> Void)?
+    var onChange: (() -> Void)?
+    /// Called once per touch, however it ends.
+    var onEnd: (() -> Void)?
+    private var isTouching = false
+
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        isTouching = true
+        onBegin?()
         moveValue(to: touch)
         return true
     }
@@ -12,6 +21,32 @@ private final class ScrubSlider: UISlider {
     override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
         moveValue(to: touch)
         return true
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        super.endTracking(touch, with: event)
+        finish()
+    }
+
+    override func cancelTracking(with event: UIEvent?) {
+        super.cancelTracking(with: event)
+        finish()
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        finish()
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesCancelled(touches, with: event)
+        finish()
+    }
+
+    private func finish() {
+        guard isTouching else { return }
+        isTouching = false
+        onEnd?()
     }
 
     /// The bar is thin; the whole height of the panel around it takes touches.
@@ -24,7 +59,7 @@ private final class ScrubSlider: UISlider {
         guard track.width > 0 else { return }
         let fraction = min(max((touch.location(in: self).x - track.minX) / track.width, 0), 1)
         setValue(minimumValue + Float(fraction) * (maximumValue - minimumValue), animated: false)
-        sendActions(for: .valueChanged)
+        onChange?()
     }
 }
 
@@ -73,9 +108,9 @@ final class VideoProgressBar: UIView {
         slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.3)
         slider.setThumbImage(Self.thumb, for: .normal)
         slider.accessibilityLabel = "Позиция видео"
-        slider.addTarget(self, action: #selector(scrubBegan), for: .touchDown)
-        slider.addTarget(self, action: #selector(scrubChanged), for: .valueChanged)
-        slider.addTarget(self, action: #selector(scrubEnded), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        slider.onBegin = { [weak self] in self?.scrubBegan() }
+        slider.onChange = { [weak self] in self?.scrubChanged() }
+        slider.onEnd = { [weak self] in self?.scrubEnded() }
 
         let stack = UIStackView(arrangedSubviews: [playButton, slider, muteButton])
         stack.axis = .horizontal
@@ -123,6 +158,7 @@ final class VideoProgressBar: UIView {
         timeObserver = nil
         statusObservation = nil
         isScrubbing = false
+        showTimes(false)
         self.player = player
         slider.value = 0
         guard let player else {
@@ -154,21 +190,21 @@ final class VideoProgressBar: UIView {
         slider.value = Float(time.seconds / duration.seconds)
     }
 
-    @objc private func scrubBegan() {
-        guard let player else { return }
+    private func scrubBegan() {
+        guard !isScrubbing, let player else { return }
         isScrubbing = true
         wasPlaying = player.rate != 0
         player.pause()
         showTimes(true)
     }
 
-    @objc private func scrubChanged() {
+    private func scrubChanged() {
         if !isScrubbing { scrubBegan() }
         seek(precise: false)
         updateTimeLabels()
     }
 
-    @objc private func scrubEnded() {
+    private func scrubEnded() {
         guard isScrubbing else { return }
         seek(precise: true)
         isScrubbing = false
