@@ -15,5 +15,9 @@
       "Read(./**/*.mp4)",
       "Read(./**/.DS_Store)"
     ]
+  },
+  "statusLine": {
+    "type": "command",
+    "command": "bash \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.claude/statusline.sh\""
   }
 }
