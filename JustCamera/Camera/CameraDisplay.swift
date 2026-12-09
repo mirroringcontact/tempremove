@@ -34,6 +34,8 @@ final class CameraDisplayView: UIView {
         imageView.clipsToBounds = true
         return imageView
     }()
+    /// Clips the library photo to the 16:9 stage, like `mediaContainer` does for video.
+    private let photoContainer = UIView()
     private let mediaPlayerLayer = AVPlayerLayer()
     /// Clips library video to the 16:9 stage so cropped fill never spills outside it.
     private let mediaContainer = CALayer()
@@ -60,7 +62,10 @@ final class CameraDisplayView: UIView {
         mediaContainer.isHidden = true
         layer.addSublayer(mediaContainer)
         mediaContainer.addSublayer(mediaPlayerLayer)
-        addSubview(photoView)
+        photoContainer.clipsToBounds = true
+        photoContainer.isHidden = true
+        addSubview(photoContainer)
+        photoContainer.addSubview(photoView)
     }
 
     required init?(coder: NSCoder) { fatalError("CameraDisplayView is created programmatically") }
@@ -83,6 +88,7 @@ final class CameraDisplayView: UIView {
         photoView.image = image
         photoView.contentMode = .scaleToFill
         photoView.isHidden = false
+        photoContainer.isHidden = false
         mediaPlayerLayer.player = nil
         mediaPlayerLayer.isHidden = true
         mediaContainer.isHidden = true
@@ -99,6 +105,7 @@ final class CameraDisplayView: UIView {
     func showVideo(_ player: AVPlayer) {
         photoView.image = nil
         photoView.isHidden = true
+        photoContainer.isHidden = true
         mediaPlayerLayer.player = player
         mediaPlayerLayer.isHidden = false
         mediaContainer.isHidden = false
@@ -134,13 +141,30 @@ final class CameraDisplayView: UIView {
     }
 
     private func layoutPhoto() {
-        guard let image = photoView.image, photoViewport.width > 0, photoViewport.height > 0 else {
-            photoView.frame = stageRect
+        let stage = stageRect
+        photoContainer.frame = stage
+        let local = CGRect(origin: .zero, size: stage.size)
+        guard let image = photoView.image, image.size.width > 0, image.size.height > 0,
+              photoViewport.width > 0, photoViewport.height > 0 else {
+            photoView.frame = local
             return
         }
-        let visible = CGSize(width: image.size.width * photoViewport.width,
-                             height: image.size.height * photoViewport.height)
-        photoView.frame = Self.frame(for: visible, viewport: photoViewport, in: stageRect)
+        // Same rule as video: wider than the stage is cropped at the sides to
+        // fill it; narrower (portrait) stays fitted by height.
+        let fill = Self.fillViewport(photoViewport, mediaSize: image.size, stageAspect: stage.width / max(stage.height, 1))
+        let visible = CGSize(width: image.size.width * fill.width, height: image.size.height * fill.height)
+        photoView.frame = Self.frame(for: visible, viewport: fill, in: local)
+    }
+
+    /// Narrows `viewport` horizontally when its visible aspect is wider than the stage.
+    nonisolated static func fillViewport(_ viewport: CGRect, mediaSize: CGSize, stageAspect: CGFloat) -> CGRect {
+        let visibleAspect = (mediaSize.width * viewport.width) / max(mediaSize.height * viewport.height, 1)
+        guard visibleAspect > stageAspect else { return viewport }
+        let fraction = stageAspect / visibleAspect
+        return CGRect(x: viewport.minX + viewport.width * (1 - fraction) / 2,
+                      y: viewport.minY,
+                      width: viewport.width * fraction,
+                      height: viewport.height)
     }
 
     private func layoutVideo() {
