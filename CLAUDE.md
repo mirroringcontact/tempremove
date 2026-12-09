@@ -70,22 +70,22 @@
 Сырой вывод `xcodebuild` огромный. Всегда фильтровать.
 
 Схема `JustCamera`, цели `TestCamera` (приложение), `JustCameraTests`, `JustCameraUITests`.
-`xcbeautify` на этой машине не установлен, поэтому фильтр через `grep`. Обе команды проверены 2026-12-10.
+Вывод всегда через `xcbeautify --quiet` (установлен): показывает только ошибки, предупреждения и итог.
 
 Сборка (~10 с с кешем):
 ```sh
 xcodebuild -project JustCamera.xcodeproj -scheme JustCamera \
-  -destination 'generic/platform=iOS Simulator' build 2>&1 | grep -E "error:|warning:|\*\* BUILD" | head -50
+  -destination 'generic/platform=iOS Simulator' build 2>&1 | xcbeautify --quiet
 ```
 
 Юнит-тесты (~1 мин; имя симулятора — из `xcrun simctl list devices available | grep iPhone`):
 ```sh
 xcodebuild -project JustCamera.xcodeproj -scheme JustCamera \
   -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:JustCameraTests \
-  test 2>&1 | grep -E "error:|failed|\*\* TEST" | head -50
+  test 2>&1 | xcbeautify --quiet
 ```
 
-Если поставить `xcbeautify` (`brew install xcbeautify`), хвост можно заменить на `2>&1 | xcbeautify --quiet`.
+Если `xcbeautify` вдруг нет, хвост: `2>&1 | grep -E "error:|warning:|failed|\*\* (BUILD|TEST)" | head -50`.
 
 Камеру, запись, Bluetooth, ТВ и Keychain на устройстве в симуляторе не проверить: такие изменения проверяет
 человек на iPhone (список «проверить на iPhone» — в `PROGRESS.md`).
