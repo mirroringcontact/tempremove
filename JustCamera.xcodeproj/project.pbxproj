@@ -292,8 +292,8 @@
 				DEVELOPMENT_TEAM = 3D6LA4H9TC;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = JustCamera/Info.plist;
-				INFOPLIST_KEY_NSCameraUsageDescription = "true!";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "True!";
+				INFOPLIST_KEY_NSCameraUsageDescription = "JustCamera uses the camera to record videos.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "JustCamera uses the microphone to record sound with your videos.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save recorded videos to the photo library.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Select photos and videos to import into your private library.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -330,8 +330,8 @@
 				DEVELOPMENT_TEAM = 3D6LA4H9TC;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = JustCamera/Info.plist;
-				INFOPLIST_KEY_NSCameraUsageDescription = "true!";
-				INFOPLIST_KEY_NSMicrophoneUsageDescription = "True!";
+				INFOPLIST_KEY_NSCameraUsageDescription = "JustCamera uses the camera to record videos.";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "JustCamera uses the microphone to record sound with your videos.";
 				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Save recorded videos to the photo library.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Select photos and videos to import into your private library.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;

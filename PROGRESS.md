@@ -8,7 +8,7 @@ https://claude.ai/artifact/2qoocyNAsUH532wocJs9jN
 - Миграция на сервисы, шаги 1–9 (2026-12-09…10): AccessSession, MediaStore, AudioSessionService,
   CaptureEngine, RecordingPipeline, ExternalDisplayService, AppCoordinator, разделённая медиатека, EditService.
   Тесты собираются и идут (цель приложения называется `TestCamera`).
-- Закрыты баги 1, 2, 3, 5, 6, 10, 11, 12; баг 4 частично.
+- Закрыты баги 1, 2, 3, 5, 6, 7, 10, 11, 12; баг 4 частично. Тексты запросов доступа — на английском.
 - Единый просмотрщик фото и видео (`MediaViewerController`), время и миллисекунды при перемотке.
 
 ## В работе
@@ -17,8 +17,6 @@ https://claude.ai/artifact/2qoocyNAsUH532wocJs9jN
 ## Известные баги
 - 4 (частично): mp4 пишется одним куском, при падении во время записи файл теряется.
   Фрагменты (`movieFragmentInterval`) убраны: с ними writer падал при смене камеры (-11800/-16341).
-- 7 (блокер релиза): строки разрешений камеры и микрофона всё ещё заглушки (`"true!"`, `"True!"`)
-  в `project.pbxproj` (INFOPLIST_KEY_NSCamera/MicrophoneUsageDescription). Тексты для Фото уже нормальные.
 - Средние и низкие 8–25: см. документ по ссылке, часть закрыта шагами миграции.
 
 ## Проверить на iPhone (симулятор не покрывает)
