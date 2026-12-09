@@ -22,7 +22,10 @@ protocol MediaStore: AnyObject, Sendable {
     func recordingURL(for profile: ProfileID) throws -> URL
     /// Moves a finished recording into `profile`'s folder.
     func saveRecording(_ url: URL, to profile: ProfileID) throws
+    /// Files of `profile`: files placed by the user keep their order, new files come first (newest first).
     func items(in profile: ProfileID) throws -> [SavedMedia]
+    /// Remembers the order of `profile`'s files as the user arranged it. Does not publish a change.
+    func saveOrder(_ urls: [URL], for profile: ProfileID) throws
     /// Deletes files of `profile`. Returns the files that could not be deleted with the reason.
     func delete(_ urls: [URL], from profile: ProfileID) -> [URL: String]
     /// The profile whose folder holds `url`, or nil for files outside the library.

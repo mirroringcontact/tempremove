@@ -28,16 +28,43 @@ extension VideoLibraryViewController {
             && collectionView.indexPathForItem(at: selectionPan.location(in: collectionView)) != nil
     }
 
-    /// Long press on a cell: turns selection mode on and selects the cell, or toggles it
-    /// when selection mode is already on. Never opens the viewer.
+    /// Long press on a cell: picks it up to drag it to another place. In selection mode it
+    /// toggles the cell instead. Never opens the viewer.
     @objc func longPressCell(_ gesture: UILongPressGestureRecognizer) {
+        if model.isSelecting {
+            toggleCellSelection(gesture)
+            return
+        }
+        let point = gesture.location(in: collectionView)
+        switch gesture.state {
+        case .began:
+            guard !isPerformingAction, !isApplyingItems,
+                  let indexPath = collectionView.indexPathForItem(at: point),
+                  videos.indices.contains(indexPath.item),
+                  collectionView.beginInteractiveMovementForItem(at: indexPath) else { return }
+            isReordering = true
+            ButtonHaptics.shared.play()
+        case .changed:
+            guard isReordering else { return }
+            collectionView.updateInteractiveMovementTargetPosition(point)
+        case .ended:
+            guard isReordering else { return }
+            collectionView.endInteractiveMovement()
+            finishReordering()
+        case .cancelled, .failed:
+            guard isReordering else { return }
+            collectionView.cancelInteractiveMovement()
+            finishReordering()
+        default:
+            break
+        }
+    }
+
+    private func toggleCellSelection(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began, !isPerformingAction,
               let indexPath = collectionView.indexPathForItem(at: gesture.location(in: collectionView)),
               videos.indices.contains(indexPath.item) else { return }
         ButtonHaptics.shared.play()
-        if !model.isSelecting {
-            toggleSelection()
-        }
         let url = videos[indexPath.item].url
         if model.selection.contains(url) {
             model.deselect(url)
@@ -47,6 +74,19 @@ extension VideoLibraryViewController {
             collectionView.selectItem(at: indexPath, animated: false, scrollPosition: [])
         }
         updateSelectionControls()
+    }
+
+    /// Saves the new order, then applies any library change that arrived during the drag.
+    private func finishReordering() {
+        isReordering = false
+        let urls = videos.map(\.url)
+        let media = media
+        let profile = profile
+        Task.detached { try? media.saveOrder(urls, for: profile) }
+        if let items = pendingItems {
+            pendingItems = nil
+            applyItems(items)
+        }
     }
 
     @objc func dragSelection(_ gesture: UIPanGestureRecognizer) {

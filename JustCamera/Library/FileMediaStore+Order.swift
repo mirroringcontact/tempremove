@@ -1,0 +1,51 @@
+import Foundation
+
+/// The order the user gave the files of a profile, kept in `.order.json` in the profile's folder
+/// as a list of file names. Files not in the list (new ones) come first, newest first.
+extension FileMediaStore {
+    private func orderFile(in folder: URL) -> URL {
+        folder.appendingPathComponent(".order.json")
+    }
+
+    private func loadOrder(in folder: URL) -> [String] {
+        guard let data = try? Data(contentsOf: orderFile(in: folder)) else { return [] }
+        return (try? JSONDecoder().decode([String].self, from: data)) ?? []
+    }
+
+    private func storeOrder(_ names: [String], in folder: URL) throws {
+        let file = orderFile(in: folder)
+        try JSONEncoder().encode(names).write(to: file, options: .atomic)
+        protect(file)
+    }
+
+    func applyingCustomOrder(to items: [SavedMedia], in folder: URL) -> [SavedMedia] {
+        orderLock.lock()
+        defer { orderLock.unlock() }
+        let names = loadOrder(in: folder)
+        guard !names.isEmpty else { return items }
+        var rank: [String: Int] = [:]
+        for (index, name) in names.enumerated() { rank[name] = index }
+        let fresh = items.filter { rank[$0.url.lastPathComponent] == nil }
+        let placed = items.filter { rank[$0.url.lastPathComponent] != nil }
+            .sorted { rank[$0.url.lastPathComponent]! < rank[$1.url.lastPathComponent]! }
+        return fresh + placed
+    }
+
+    func saveOrder(_ urls: [URL], for profile: ProfileID) throws {
+        let folder = try libraryDirectory(for: profile)
+        orderLock.lock()
+        defer { orderLock.unlock() }
+        try storeOrder(urls.map(\.lastPathComponent), in: folder)
+    }
+
+    /// Keeps a file's place when an edit renamed it.
+    func renameInOrder(from old: URL, to new: URL, profile: ProfileID) {
+        guard let folder = try? libraryDirectory(for: profile) else { return }
+        orderLock.lock()
+        defer { orderLock.unlock() }
+        var names = loadOrder(in: folder)
+        guard let index = names.firstIndex(of: old.lastPathComponent) else { return }
+        names[index] = new.lastPathComponent
+        try? storeOrder(names, in: folder)
+    }
+}

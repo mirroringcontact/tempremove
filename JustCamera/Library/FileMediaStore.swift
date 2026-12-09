@@ -9,6 +9,7 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
     let fileManager = FileManager.default
     let broadcaster = MediaChangeBroadcaster()
     private let lock = NSLock()
+    let orderLock = NSLock()
 
     init(root: URL) {
         self.root = root
@@ -110,7 +111,8 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
 
     func items(in profile: ProfileID) throws -> [SavedMedia] {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .creationDateKey, .isRegularFileKey, .fileSizeKey]
-        return try fileManager.contentsOfDirectory(at: libraryDirectory(for: profile), includingPropertiesForKeys: keys)
+        let folder = try libraryDirectory(for: profile)
+        let sorted = try fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: keys)
             .compactMap { url -> SavedMedia? in
                 let values = try? url.resourceValues(forKeys: Set(keys))
                 guard values?.isRegularFile == true,
@@ -123,6 +125,7 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
                 if $0.date != $1.date { return $0.date > $1.date }
                 return $0.url.lastPathComponent > $1.url.lastPathComponent
             }
+        return applyingCustomOrder(to: sorted, in: folder)
     }
 
     func delete(_ urls: [URL], from profile: ProfileID) -> [URL: String] {

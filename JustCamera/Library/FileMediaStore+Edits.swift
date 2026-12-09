@@ -36,6 +36,7 @@ extension FileMediaStore {
         protect(target)
         ThumbnailCache.images.removeObject(forKey: original as NSURL)
         ThumbnailCache.images.removeObject(forKey: target as NSURL)
+        if target != original { renameInOrder(from: original, to: target, profile: profile) }
         publishChange(for: profile, replaced: [original: target])
         return target
     }

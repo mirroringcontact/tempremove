@@ -56,6 +56,12 @@ struct LibraryGridModel {
         return (next, update)
     }
 
+    /// Moves the file at `source` to position `destination` (the grid's interactive reorder).
+    mutating func moveItem(from source: Int, to destination: Int) {
+        guard items.indices.contains(source), items.indices.contains(destination), source != destination else { return }
+        items.insert(items.remove(at: source), at: destination)
+    }
+
     mutating func setSelecting(_ selecting: Bool) {
         isSelecting = selecting
         selection.removeAll()

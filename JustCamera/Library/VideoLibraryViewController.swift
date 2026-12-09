@@ -38,6 +38,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     var loadingTask: Task<Void, Never>?
     var isApplyingItems = false
     var pendingItems: [SavedMedia]?
+    /// True while a cell is being dragged to a new place.
+    var isReordering = false
     /// The viewer opened from this grid, while it is on screen.
     weak var mediaViewer: MediaViewerController?
     /// Set by the coordinator that shows this library.
@@ -141,7 +143,7 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
     }
 
     func applyItems(_ items: [SavedMedia]) {
-        guard !isApplyingItems else {
+        guard !isApplyingItems, !isReordering else {
             // Keep the latest library state while the previous insertion is animating.
             pendingItems = items
             return
@@ -215,6 +217,14 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         } else {
             collectionView.deselectItem(at: indexPath, animated: false)
         }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, canMoveItemAt indexPath: IndexPath) -> Bool {
+        !model.isSelecting && !isPerformingAction
+    }
+
+    func collectionView(_ collectionView: UICollectionView, moveItemAt source: IndexPath, to destination: IndexPath) {
+        model.moveItem(from: source.item, to: destination.item)
     }
 
     func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout,
