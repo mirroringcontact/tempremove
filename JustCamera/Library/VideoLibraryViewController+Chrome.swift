@@ -18,7 +18,7 @@ extension VideoLibraryViewController {
         configure(closeButton, symbol: "chevron.backward", action: #selector(closeLibrary))
         closeButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         closeButton.accessibilityLabel = "Назад"
-        configure(importButton, symbol: "photo.badge.plus", action: #selector(importMedia))
+        configure(importButton, symbol: "plus", action: #selector(importMedia))
         importButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         importButton.accessibilityLabel = "Импорт"
         configure(selectButton, title: "Выбрать", action: #selector(selectionButtonClicked))
