@@ -38,6 +38,9 @@ final class VideoProgressBar: UIView {
     private let playButton = UIButton()
     private let muteButton = UIButton()
     private let slider = ScrubSlider()
+    /// While scrubbing, the time under the finger and the total length take the buttons' places.
+    private let currentTimeLabel = VideoProgressBar.timeLabel()
+    private let totalTimeLabel = VideoProgressBar.timeLabel()
     private var player: AVPlayer?
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
@@ -93,6 +96,14 @@ final class VideoProgressBar: UIView {
             playButton.widthAnchor.constraint(equalToConstant: 44),
             muteButton.widthAnchor.constraint(equalToConstant: 44)
         ])
+        // Over the buttons, not in the stack: the slider keeps its width under the finger.
+        for (label, button) in [(currentTimeLabel, playButton), (totalTimeLabel, muteButton)] {
+            glass.contentView.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: button.centerXAnchor),
+                label.centerYAnchor.constraint(equalTo: button.centerYAnchor)
+            ])
+        }
         setMuted(true)
         showPlaying(false)
     }
@@ -146,18 +157,62 @@ final class VideoProgressBar: UIView {
         isScrubbing = true
         wasPlaying = player.rate != 0
         player.pause()
+        showTimes(true)
     }
 
     @objc private func scrubChanged() {
         if !isScrubbing { scrubBegan() }
         seek(precise: false)
+        updateTimeLabels()
     }
 
     @objc private func scrubEnded() {
         guard isScrubbing else { return }
         seek(precise: true)
         isScrubbing = false
+        showTimes(false)
         if wasPlaying { player?.play() }
+    }
+
+    private func showTimes(_ visible: Bool) {
+        updateTimeLabels()
+        UIView.animate(withDuration: 0.15) {
+            self.playButton.alpha = visible ? 0 : 1
+            self.muteButton.alpha = visible ? 0 : 1
+            self.currentTimeLabel.alpha = visible ? 1 : 0
+            self.totalTimeLabel.alpha = visible ? 1 : 0
+        }
+    }
+
+    private func updateTimeLabels() {
+        guard let duration = player?.currentItem?.duration, duration.isNumeric, duration.seconds > 0 else {
+            currentTimeLabel.text = "0:00"
+            totalTimeLabel.text = "0:00"
+            return
+        }
+        currentTimeLabel.text = Self.timeText(duration.seconds * Double(slider.value))
+        totalTimeLabel.text = Self.timeText(duration.seconds)
+    }
+
+    private static func timeText(_ seconds: Double) -> String {
+        let total = max(0, Int(seconds.rounded(.down)))
+        let hours = total / 3600
+        let minutes = total / 60 % 60
+        let rest = total % 60
+        return hours > 0
+            ? String(format: "%d:%02d:%02d", hours, minutes, rest)
+            : String(format: "%d:%02d", minutes, rest)
+    }
+
+    private static func timeLabel() -> UILabel {
+        let label = UILabel()
+        label.font = .monospacedDigitSystemFont(ofSize: 14, weight: .semibold)
+        label.textColor = .white
+        label.textAlignment = .center
+        label.alpha = 0
+        label.isUserInteractionEnabled = false
+        label.translatesAutoresizingMaskIntoConstraints = false
+        return label
     }
 
     private func seek(precise: Bool) {
