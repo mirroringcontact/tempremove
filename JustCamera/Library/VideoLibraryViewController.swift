@@ -200,7 +200,9 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "Video", for: indexPath) as! VideoCell
         let width = collectionView.bounds.inset(by: collectionView.adjustedContentInset).width
         let cellWidth = floor((width - 8) / 5)
-        let previewDimension = max(1, ceil(cellWidth * traitCollection.displayScale))
+        // Oversample: with aspect-fill the short side must still cover the cell, and the
+        // 5-column cells are tiny, so a pixel-exact preview looks soft.
+        let previewDimension = max(512, ceil(cellWidth * traitCollection.displayScale * 2))
         let item = videos[indexPath.item]
         cell.configure(item, previewDimension: previewDimension)
         cell.setSelectionMode(model.isSelecting)
