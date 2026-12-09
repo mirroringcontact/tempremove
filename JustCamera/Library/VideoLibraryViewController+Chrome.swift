@@ -25,7 +25,7 @@ extension VideoLibraryViewController {
         configure(saveButton, symbol: "square.and.arrow.down", action: #selector(saveSelection))
         saveButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         saveButton.accessibilityLabel = "Сохранить в скрытый альбом Фото"
-        addHiddenBadge(to: saveButton)
+        saveButton.addHiddenAlbumBadge()
         configure(shareButton, symbol: "square.and.arrow.up", action: #selector(shareSelection))
         shareButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         shareButton.accessibilityLabel = "Поделиться"
@@ -96,20 +96,6 @@ extension VideoLibraryViewController {
             shareButton.centerYAnchor.constraint(equalTo: footer.centerYAnchor)
         ])
         refreshSubtitle()
-    }
-
-    /// A small crossed-out eye in the corner: a hint that the save goes to the Hidden album.
-    private func addHiddenBadge(to button: UIButton) {
-        let configuration = UIImage.SymbolConfiguration(pointSize: 9, weight: .bold)
-        let badge = UIImageView(image: UIImage(systemName: "eye.slash.fill", withConfiguration: configuration))
-        badge.tintColor = .white
-        badge.isUserInteractionEnabled = false
-        badge.translatesAutoresizingMaskIntoConstraints = false
-        button.addSubview(badge)
-        NSLayoutConstraint.activate([
-            badge.topAnchor.constraint(equalTo: button.topAnchor, constant: 7),
-            badge.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -6)
-        ])
     }
 
     override func viewDidLayoutSubviews() {

@@ -39,6 +39,7 @@ final class MediaViewerTopBar: UIView {
         backButton.configuration = back
         backButton.accessibilityLabel = "Назад"
         backButton.translatesAutoresizingMaskIntoConstraints = false
+        saveButton.addHiddenAlbumBadge()
 
         let left = Self.group([shareButton, saveButton])
         let right = Self.group([editButton, rotateButton, deleteButton])
