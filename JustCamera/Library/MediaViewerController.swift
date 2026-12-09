@@ -9,14 +9,14 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
     private enum Playback { case idle, starting, ready }
 
     private let initialItem: SavedMedia
-    private let profile: ProfileID
-    private let media: MediaStore
+    let profile: ProfileID
+    let media: MediaStore
     private let display: ExternalDisplayService
     private let edits: EditService
     private weak var coordinator: AppCoordinator?
     /// The library's current list, read on every page turn so new and deleted files show up.
     private let items: () -> [SavedMedia]
-    private var removed: Set<URL> = []
+    var removed: Set<URL> = []
 
     let pager = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal,
                                              options: [.interPageSpacing: 24])
@@ -30,7 +30,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
     private var didActivate = false
     private var playback = Playback.idle
     private var playbackWaiters: [() -> Void] = []
-    private var actionTask: Task<Void, Never>?
+    var actionTask: Task<Void, Never>?
 
     init(item: SavedMedia, profile: ProfileID, media: MediaStore, display: ExternalDisplayService,
          edits: EditService, coordinator: AppCoordinator?, items: @escaping () -> [SavedMedia]) {
@@ -99,6 +99,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         topBar.backButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
         topBar.shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .touchUpInside)
         topBar.saveButton.addAction(UIAction { [weak self] _ in self?.saveToHiddenAlbum() }, for: .touchUpInside)
+        topBar.replaceButton.addAction(UIAction { [weak self] _ in self?.replaceFromPhotos() }, for: .touchUpInside)
         topBar.editButton.addAction(UIAction { [weak self] _ in self?.edit() }, for: .touchUpInside)
         topBar.infoButton.addAction(UIAction { [weak self] _ in self?.showInfo() }, for: .touchUpInside)
         topBar.rotateButton.addAction(UIAction { [weak self] _ in
@@ -112,13 +113,13 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
 
     // MARK: Pages
 
-    private func makePage(for item: SavedMedia) -> MediaPageController {
+    func makePage(for item: SavedMedia) -> MediaPageController {
         let page = MediaPageController(item: item)
         page.onTap = { [weak self] in self?.setChrome(visible: !(self?.chromeVisible ?? true)) }
         return page
     }
 
-    private func neighbor(of url: URL, delta: Int) -> SavedMedia? {
+    func neighbor(of url: URL, delta: Int) -> SavedMedia? {
         let list = items().filter { !removed.contains($0.url) }
         guard let index = list.firstIndex(where: { $0.url == url }) else { return nil }
         let target = index + delta
@@ -147,7 +148,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
     }
 
     /// Makes `page` the one on screen: bars, TV and playback follow it.
-    private func activate(_ page: MediaPageController) {
+    func activate(_ page: MediaPageController) {
         for case let other as MediaPageController in pager.children where other !== page {
             other.deactivate()
         }
@@ -345,7 +346,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         }
     }
 
-    private func showResult(_ text: String) {
+    func showResult(_ text: String) {
         guard viewIfLoaded?.window != nil else { return }
         let alert = AppAlertController(title: nil, message: text)
         alert.addAction(AppAlertAction(title: "OK", style: .default) { _ in

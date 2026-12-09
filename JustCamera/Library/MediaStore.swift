@@ -33,10 +33,16 @@ protocol MediaStore: AnyObject, Sendable {
     /// Every change, as it happens. The stream ends when the consuming task is cancelled.
     func changes() -> AsyncStream<MediaChange>
 
+    /// Both imports return the URL of the new library file.
+    @discardableResult
     func importAsset(_ asset: PHAsset, into profile: ProfileID,
-                     reportProgress: @escaping @Sendable (Progress) -> Void) async throws
+                     reportProgress: @escaping @Sendable (Progress) -> Void) async throws -> URL
+    @discardableResult
     func importProvider(_ provider: NSItemProvider, into profile: ProfileID,
-                        reportProgress: @escaping @Sendable (Progress) -> Void) async throws
+                        reportProgress: @escaping @Sendable (Progress) -> Void) async throws -> URL
+    /// Puts the freshly imported `imported` where `original` was (its place in the custom order,
+    /// its dates) and deletes `original`.
+    func swap(_ original: URL, for imported: URL, profile: ProfileID) throws
     func exportToHiddenPhotos(_ urls: [URL]) async throws
 
     /// Whether `url` is a file directly in `profile`'s folder.

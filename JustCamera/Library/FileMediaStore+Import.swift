@@ -5,8 +5,9 @@ import UniformTypeIdentifiers
 /// PhotoKit import into a profile and export to the hidden album.
 extension FileMediaStore {
 
+    @discardableResult
     func importAsset(_ asset: PHAsset, into profile: ProfileID,
-                           reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
+                           reportProgress: @escaping @Sendable (Progress) -> Void) async throws -> URL {
         try await importResource(asset, into: profile, reportProgress: reportProgress)
     }
 
@@ -14,7 +15,7 @@ extension FileMediaStore {
     /// `.fullSizeVideo` and `.fullSizePhoto` are rendered renditions Photos makes by transcoding,
     /// and `requestAVAsset` often returns the same kind of playback proxy.
     private func importResource(_ asset: PHAsset, into profile: ProfileID,
-                                       reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
+                                       reportProgress: @escaping @Sendable (Progress) -> Void) async throws -> URL {
         let resources = PHAssetResource.assetResources(for: asset)
         let preferredTypes: [PHAssetResourceType] = asset.mediaType == .video
             ? [.video, .fullSizeVideo, .fullSizePairedVideo, .pairedVideo]
@@ -32,14 +33,14 @@ extension FileMediaStore {
         options.progressHandler = { value in
             progress.completedUnitCount = Int64(min(1, max(0, value)) * 1000)
         }
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        return try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
             PHAssetResourceManager.default().writeData(for: resource, toFile: staging, options: options) { error in
                 do {
                     defer { try? self.fileManager.removeItem(at: staging) }
                     if let error { throw error }
-                    try self.addToLibrary(staging, profile: profile, copy: false)
+                    let added = try self.addToLibrary(staging, profile: profile, copy: false)
                     progress.completedUnitCount = 1000
-                    continuation.resume()
+                    continuation.resume(returning: added)
                 } catch { continuation.resume(throwing: error) }
             }
         }
@@ -47,14 +48,14 @@ extension FileMediaStore {
 
     /// Copies a file the provider already has. Asking for a type that merely conforms
     /// makes Photos transcode: `public.mpeg-4` next to QuickTime, or JPEG next to HEIC.
+    @discardableResult
     func importProvider(_ provider: NSItemProvider, into profile: ProfileID,
-                               reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
+                               reportProgress: @escaping @Sendable (Progress) -> Void) async throws -> URL {
         let identifiers = Self.providerTypeIdentifiers(for: provider)
         var lastError: Error?
         for type in identifiers {
             do {
-                try await loadProvider(provider, type: type, profile: profile, reportProgress: reportProgress)
-                return
+                return try await loadProvider(provider, type: type, profile: profile, reportProgress: reportProgress)
             } catch {
                 lastError = error
             }
@@ -83,14 +84,14 @@ extension FileMediaStore {
     }
 
     private func loadProvider(_ provider: NSItemProvider, type: String, profile: ProfileID,
-                                     reportProgress: @escaping @Sendable (Progress) -> Void) async throws {
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                                     reportProgress: @escaping @Sendable (Progress) -> Void) async throws -> URL {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<URL, Error>) in
             let progress = provider.loadFileRepresentation(forTypeIdentifier: type) { url, error in
                 do {
                     if let error { throw error }
                     guard let url else { throw CocoaError(.fileReadUnknown) }
-                    try self.copyProviderFile(url, profile: profile, accessingSecurityScope: true)
-                    continuation.resume()
+                    let added = try self.copyProviderFile(url, profile: profile, accessingSecurityScope: true)
+                    continuation.resume(returning: added)
                 } catch {
                     continuation.resume(throwing: error)
                 }
@@ -99,10 +100,10 @@ extension FileMediaStore {
         }
     }
 
-    private func copyProviderFile(_ url: URL, profile: ProfileID, accessingSecurityScope: Bool) throws {
+    private func copyProviderFile(_ url: URL, profile: ProfileID, accessingSecurityScope: Bool) throws -> URL {
         let scoped = accessingSecurityScope && url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        try addToLibrary(url, profile: profile, copy: true)
+        return try addToLibrary(url, profile: profile, copy: true)
     }
 
 

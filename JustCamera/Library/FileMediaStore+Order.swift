@@ -49,3 +49,22 @@ extension FileMediaStore {
         try? storeOrder(names, in: folder)
     }
 }
+
+extension FileMediaStore {
+    /// Puts `imported` in the slot `original` holds (in the order list and by dates), then deletes `original`.
+    func swap(_ original: URL, for imported: URL, profile: ProfileID) throws {
+        guard isLibraryFile(original, of: profile), isLibraryFile(imported, of: profile) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        let values = try? original.resourceValues(forKeys: [.creationDateKey, .contentModificationDateKey])
+        var attributes: [FileAttributeKey: Any] = [:]
+        if let created = values?.creationDate { attributes[.creationDate] = created }
+        if let modified = values?.contentModificationDate { attributes[.modificationDate] = modified }
+        if !attributes.isEmpty { try? fileManager.setAttributes(attributes, ofItemAtPath: imported.path) }
+        renameInOrder(from: original, to: imported, profile: profile)
+        try fileManager.removeItem(at: original)
+        ThumbnailCache.images.removeObject(forKey: original as NSURL)
+        ThumbnailCache.images.removeObject(forKey: imported as NSURL)
+        publishChange(for: profile)
+    }
+}
