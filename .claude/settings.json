@@ -1,0 +1,19 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./DerivedData/**)",
+      "Read(./build/**)",
+      "Read(./.build/**)",
+      "Read(./**/*.xcassets/**)",
+      "Read(./**/xcuserdata/**)",
+      "Read(./**/*.xcuserstate)",
+      "Read(./.cursor/**)",
+      "Read(./.git/**)",
+      "Read(./**/*.png)",
+      "Read(./**/*.jpg)",
+      "Read(./**/*.mov)",
+      "Read(./**/*.mp4)",
+      "Read(./**/.DS_Store)"
+    ]
+  }
+}
