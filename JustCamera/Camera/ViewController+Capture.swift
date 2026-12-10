@@ -127,7 +127,20 @@ extension ViewController {
 
     /// Saves to the profile the recording started in, even if the app locked meanwhile.
     func stopRecording(isNeedToSaveToFile: Bool) {
+        // Завершение mp4 (finishWriting и перенос в медиатеку) должно успеть и в фоне:
+        // без background task процесс могут приостановить, и файл останется без moov.
+        var backgroundTask = UIBackgroundTaskIdentifier.invalid
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "FinishRecording") {
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+            backgroundTask = .invalid
+        }
         recorder.stop(save: isNeedToSaveToFile) { [weak self] result in
+            defer {
+                if backgroundTask != .invalid {
+                    UIApplication.shared.endBackgroundTask(backgroundTask)
+                    backgroundTask = .invalid
+                }
+            }
             guard let self else { return }
             switch result {
             case .success(.saved):
