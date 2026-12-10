@@ -137,6 +137,7 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
             }
             do {
                 try fileManager.removeItem(at: url)
+                CoverStore.remove(for: url)
                 ThumbnailCache.images.removeObject(forKey: url as NSURL)
             } catch {
                 failures[url] = error.localizedDescription

@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// Placing finished edits in the library, as new files or in place of the original.
 /// Rendering and exporting live in `EditService`.
@@ -10,6 +11,14 @@ extension FileMediaStore {
     @discardableResult
     func addEdited(_ url: URL, to profile: ProfileID) throws -> URL {
         try addToLibrary(url, profile: profile, copy: false)
+    }
+
+    func setCover(_ image: UIImage, for video: URL, profile: ProfileID) throws {
+        guard isLibraryFile(video, of: profile) else { throw CocoaError(.fileWriteNoPermission) }
+        let scaled = image.preparingThumbnail(of: CGSize(width: 720, height: 720)) ?? image
+        try CoverStore.save(scaled, for: video)
+        ThumbnailCache.images.removeObject(forKey: video as NSURL)
+        publishChange(for: profile, replaced: [video: video])
     }
 
     @discardableResult
@@ -34,6 +43,8 @@ extension FileMediaStore {
              .modificationDate: values?.contentModificationDate ?? added],
             ofItemAtPath: target.path)
         protect(target)
+        CoverStore.remove(for: original)
+        CoverStore.remove(for: target)
         ThumbnailCache.images.removeObject(forKey: original as NSURL)
         ThumbnailCache.images.removeObject(forKey: target as NSURL)
         if target != original { renameInOrder(from: original, to: target, profile: profile) }

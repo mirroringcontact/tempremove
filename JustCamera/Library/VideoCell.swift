@@ -33,7 +33,7 @@ final class VideoCell: UICollectionViewCell {
     private func updateCheckmark() {
         checkmark.isHidden = !showsSelection
         checkmark.image = UIImage(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-        checkmark.tintColor = .systemBlue
+        checkmark.tintColor = .white
         accessibilityTraits = isSelected && showsSelection ? [.button, .selected] : .button
         accessibilityValue = showsSelection ? (isSelected ? "Выбрано" : "Не выбрано") : nil
     }
@@ -135,12 +135,18 @@ final class VideoCell: UICollectionViewCell {
         let url = video.url
         task = Task { [weak self] in
             async let duration = asset.load(.duration)
-            async let frame = generator.image(at: .zero)
             if let seconds = try? await duration.seconds, seconds.isFinite, self?.mediaURL == url {
                 let text = Self.durationText(seconds)
                 self?.caption.text = text
                 self?.accessibilityLabel = "Видео, " + date + ", " + text
             }
+            if let cover = await Task.detached(operation: { CoverStore.image(for: url) }).value {
+                ThumbnailCache.images.setObject(cover, forKey: url as NSURL)
+                guard self?.mediaURL == url else { return }
+                self?.thumbnail.image = cover
+                return
+            }
+            async let frame = generator.image(at: .zero)
             if let image = try? await frame.image {
                 let poster = UIImage(cgImage: image)
                 ThumbnailCache.images.setObject(poster, forKey: url as NSURL)

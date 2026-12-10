@@ -43,6 +43,8 @@ protocol MediaStore: AnyObject, Sendable {
     /// Puts the freshly imported `imported` where `original` was (its place in the custom order,
     /// its dates) and deletes `original`.
     func swap(_ original: URL, for imported: URL, profile: ProfileID) throws
+    /// Makes `image` the cover shown for the video in the grid.
+    func setCover(_ image: UIImage, for video: URL, profile: ProfileID) throws
     func exportToHiddenPhotos(_ urls: [URL]) async throws
 
     /// Whether `url` is a file directly in `profile`'s folder.

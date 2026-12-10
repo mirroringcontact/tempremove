@@ -148,6 +148,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
 
     /// Makes `page` the one on screen: bars, TV and playback follow it.
     func activate(_ page: MediaPageController) {
+        refreshMoreMenu()
         for case let other as MediaPageController in pager.children where other !== page {
             other.deactivate()
         }
@@ -249,8 +250,34 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
             },
             UIAction(title: "Заменить файл другим", image: UIImage(systemName: "arrow.triangle.2.circlepath")) { [weak self] _ in
                 self?.replaceFromPhotos()
+            },
+            UIAction(title: "Выбрать аватарку", image: UIImage(systemName: "photo.badge.checkmark"),
+                     attributes: currentPage?.isVideo == false ? .hidden : []) { [weak self] _ in
+                self?.chooseCover()
             }
         ])
+    }
+
+    /// The menu is built once, so the cover item is hidden for photos when the menu opens.
+    func refreshMoreMenu() {
+        topBar.moreButton.menu = moreMenu()
+    }
+
+    private func chooseCover() {
+        guard actionTask == nil, presentedViewController == nil, let page = currentPage, page.isVideo else { return }
+        ButtonHaptics.shared.play()
+        page.player?.pause()
+        let url = page.url
+        let media = media
+        let profile = profile
+        let picker = VideoCoverPickerController(url: url) { [weak self] image in
+            do {
+                try media.setCover(image, for: url, profile: profile)
+            } catch {
+                self?.showResult(error.localizedDescription)
+            }
+        }
+        present(picker, animated: true)
     }
 
     private func share() {
