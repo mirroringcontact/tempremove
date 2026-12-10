@@ -92,6 +92,7 @@ final class RecordingPipeline: @unchecked Sendable {
             current = nil
             active = nil
             audioFormat = nil
+            let endTime = lastVideoTime
             lastVideoTime = .invalid
             lastAudioTime = .invalid
             func finish(_ result: Result<Outcome, Error>) {
@@ -109,6 +110,9 @@ final class RecordingPipeline: @unchecked Sendable {
             }
             writer.videoInput.markAsFinished()
             writer.audioInput.markAsFinished()
+            // Конец сессии по последнему видеокадру: аудио, пришедшее позже, не должно тянуть
+            // файл за последний кадр (иначе в конце секунда чёрного экрана).
+            if endTime.isValid { writer.writer.endSession(atSourceTime: endTime) }
             writer.writer.finishWriting {
                 do {
                     guard writer.writer.status == .completed else {
