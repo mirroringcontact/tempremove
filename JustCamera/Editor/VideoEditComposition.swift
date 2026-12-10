@@ -4,7 +4,7 @@ import CoreGraphics
 /// Builds the composition for a trimmed, rotated, cropped, optionally muted copy of a video.
 enum VideoEditComposition {
     static func make(source: URL, edit: EditService.VideoEdit) async throws
-        -> (AVMutableComposition, AVMutableVideoComposition) {
+        -> (AVMutableComposition, AVMutableVideoComposition?) {
         let asset = AVURLAsset(url: source)
         let duration = try await asset.load(.duration).seconds
         guard duration.isFinite, duration > 0.2 else { throw CocoaError(.fileReadUnknown) }
@@ -26,6 +26,12 @@ enum VideoEditComposition {
 
         let naturalSize = try await sourceVideo.load(.naturalSize)
         let preferred = try await sourceVideo.load(.preferredTransform)
+        // Только обрезка по времени (и, возможно, без звука): кадры не трогаем, экспорт идёт
+        // без перекодирования; поворот сохраняем в самом треке.
+        if edit.isTrimOnly {
+            videoTrack.preferredTransform = preferred
+            return (composition, nil)
+        }
         let displayRect = CGRect(origin: .zero, size: naturalSize).applying(preferred)
         var displaySize = CGSize(width: abs(displayRect.width), height: abs(displayRect.height))
         guard displaySize.width > 1, displaySize.height > 1 else { throw CocoaError(.fileReadUnknown) }

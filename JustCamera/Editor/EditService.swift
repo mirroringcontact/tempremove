@@ -19,6 +19,9 @@ final class EditService: Sendable {
         var muted: Bool
         /// Counter-clockwise quarter turns applied to the upright frame before cropping (0...3).
         var quarterTurns = 0
+
+        /// Меняется только отрезок по времени и звук: перекодировать картинку не нужно.
+        var isTrimOnly: Bool { crop == nil && (quarterTurns % 4 + 4) % 4 == 0 }
     }
 
     // MARK: Photo
@@ -53,7 +56,8 @@ final class EditService: Sendable {
     func saveVideo(source: URL, edit: VideoEdit, profile: ProfileID, replacingOriginal: Bool,
                    reportProgress: @escaping @Sendable (Double) -> Void) async throws -> URL {
         let (composition, videoComposition) = try await VideoEditComposition.make(source: source, edit: edit)
-        guard let session = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetHighestQuality)
+        let preset = edit.isTrimOnly ? AVAssetExportPresetPassthrough : AVAssetExportPresetHighestQuality
+        guard let session = AVAssetExportSession(asset: composition, presetName: preset)
         else { throw CocoaError(.fileWriteUnknown) }
         session.videoComposition = videoComposition
         let destination = try media.editingURL(pathExtension: "mp4")
