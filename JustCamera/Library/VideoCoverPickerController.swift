@@ -11,9 +11,9 @@ final class VideoCoverPickerController: UIViewController {
     private let asset: AVURLAsset
     private let generator: AVAssetImageGenerator
     private let imageView = UIImageView()
-    private let slider = UISlider()
+    private let slider = ScrubSlider()
     private let timeLabel = UILabel()
-    private let chooseButton = UIButton(configuration: .filled())
+    private let chooseButton = UIButton()
     private var duration: Double = 0
     private var currentImage: UIImage?
     private var generation: Task<Void, Never>?
@@ -43,30 +43,58 @@ final class VideoCoverPickerController: UIViewController {
 
         var cancel = UIButton.Configuration.glass()
         cancel.title = "Отмена"
-        let cancelButton = UIButton(configuration: cancel)
-        cancelButton.addAction(UIAction { [weak self] _ in
+        cancel.baseForegroundColor = .white
+        let cancelButton = UIButton(configuration: cancel, primaryAction: UIAction { [weak self] _ in
             ButtonHaptics.shared.play()
             self?.dismiss(animated: true)
-        }, for: .touchUpInside)
-
-        chooseButton.configuration?.title = "Сделать обложкой"
+        })
+        var choose = UIButton.Configuration.glass()
+        choose.title = "Сделать обложкой"
+        choose.baseForegroundColor = .white
+        chooseButton.configuration = choose
         chooseButton.isEnabled = false
         chooseButton.addAction(UIAction { [weak self] _ in self?.choose() }, for: .touchUpInside)
+        for button in [cancelButton, chooseButton] {
+            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        }
 
-        timeLabel.font = .monospacedDigitSystemFont(ofSize: 15, weight: .medium)
+        timeLabel.font = .monospacedDigitSystemFont(ofSize: 13, weight: .semibold)
         timeLabel.textColor = .white
         timeLabel.textAlignment = .center
+        timeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        timeLabel.widthAnchor.constraint(equalToConstant: 56).isActive = true
 
+        slider.minimumTrackTintColor = .white
+        slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.3)
+        slider.setThumbImage(VideoProgressBar.thumb, for: .normal)
+        slider.accessibilityLabel = "Позиция кадра"
         slider.isEnabled = false
-        slider.addAction(UIAction { [weak self] _ in self?.sliderChanged() }, for: .valueChanged)
-        slider.addAction(UIAction { [weak self] _ in self?.sliderChanged(exact: true) },
-                         for: [.touchUpInside, .touchUpOutside])
+        slider.onChange = { [weak self] in self?.sliderChanged() }
+        slider.onEnd = { [weak self] in self?.sliderChanged(exact: true) }
+
+        let panel = UIVisualEffectView(effect: UIGlassEffect())
+        panel.layer.cornerRadius = VideoProgressBar.height / 2
+        panel.clipsToBounds = true
+        panel.translatesAutoresizingMaskIntoConstraints = false
+        let row = UIStackView(arrangedSubviews: [timeLabel, slider])
+        row.axis = .horizontal
+        row.alignment = .center
+        row.spacing = 12
+        row.translatesAutoresizingMaskIntoConstraints = false
+        panel.contentView.addSubview(row)
+        NSLayoutConstraint.activate([
+            panel.heightAnchor.constraint(equalToConstant: VideoProgressBar.height),
+            row.topAnchor.constraint(equalTo: panel.contentView.topAnchor),
+            row.bottomAnchor.constraint(equalTo: panel.contentView.bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: panel.contentView.leadingAnchor, constant: 16),
+            row.trailingAnchor.constraint(equalTo: panel.contentView.trailingAnchor, constant: -20)
+        ])
 
         let buttons = UIStackView(arrangedSubviews: [cancelButton, UIView(), chooseButton])
         buttons.axis = .horizontal
-        let controls = UIStackView(arrangedSubviews: [timeLabel, slider, buttons])
+        let controls = UIStackView(arrangedSubviews: [panel, buttons])
         controls.axis = .vertical
-        controls.spacing = 8
+        controls.spacing = 12
         controls.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(imageView)
         view.addSubview(controls)
@@ -76,8 +104,8 @@ final class VideoCoverPickerController: UIViewController {
             imageView.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
             imageView.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
             imageView.bottomAnchor.constraint(equalTo: controls.topAnchor, constant: -8),
-            controls.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 24),
-            controls.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -24),
+            controls.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
+            controls.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
             controls.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -8)
         ])
 
@@ -128,7 +156,6 @@ final class VideoCoverPickerController: UIViewController {
     }
 
     private static func format(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        return String(format: "%d:%02d", total / 60, total % 60)
+        VideoProgressBar.timeText(seconds, centiseconds: true)
     }
 }

@@ -4,7 +4,7 @@ import UIKit
 /// A slider that jumps to the finger wherever the track is touched, not only on the thumb,
 /// and follows it while dragging. Reports the scrub through closures: control events of a
 /// slider whose tracking is overridden do not reliably include the touch-up.
-private final class ScrubSlider: UISlider {
+final class ScrubSlider: UISlider {
     var onBegin: (() -> Void)?
     var onChange: (() -> Void)?
     /// Called once per touch, however it ends.
@@ -82,7 +82,7 @@ final class VideoProgressBar: UIView {
     private var isScrubbing = false
     private var wasPlaying = false
 
-    private static let thumb: UIImage = UIGraphicsImageRenderer(size: CGSize(width: 14, height: 14)).image { _ in
+    static let thumb: UIImage = UIGraphicsImageRenderer(size: CGSize(width: 14, height: 14)).image { _ in
         UIColor.white.setFill()
         UIBezierPath(ovalIn: CGRect(x: 0, y: 0, width: 14, height: 14)).fill()
     }
