@@ -60,6 +60,33 @@ enum CropGeometry {
         return clamped(rect, to: media)
     }
 
+    static let maximumZoom: CGFloat = 8
+
+    /// Keeps the zoomed media (`media` scaled by `zoom` about its center, then moved by `offset`) covering `frame`.
+    static func clampedOffset(_ offset: CGPoint, zoom: CGFloat, frame: CGRect, media: CGRect) -> CGPoint {
+        let halfWidth = zoom * media.width / 2
+        let halfHeight = zoom * media.height / 2
+        let lowX = frame.maxX - media.midX - halfWidth, highX = frame.minX - media.midX + halfWidth
+        let lowY = frame.maxY - media.midY - halfHeight, highY = frame.minY - media.midY + halfHeight
+        return CGPoint(x: min(max(offset.x, min(lowX, highX)), max(lowX, highX)),
+                       y: min(max(offset.y, min(lowY, highY)), max(lowY, highY)))
+    }
+
+    /// The part of the media (view space) that shows inside `frame` when zoomed by `zoom` and moved by `offset`.
+    static func visibleRect(frame: CGRect, zoom: CGFloat, offset: CGPoint, media: CGRect) -> CGRect {
+        CGRect(x: media.midX + (frame.minX - media.midX - offset.x) / zoom,
+               y: media.midY + (frame.minY - media.midY - offset.y) / zoom,
+               width: frame.width / zoom, height: frame.height / zoom)
+    }
+
+    /// New offset after zooming from `oldZoom` to `newZoom` with the media point under `anchor` held still.
+    static func offset(afterZoomFrom oldZoom: CGFloat, to newZoom: CGFloat, offset: CGPoint,
+                       anchor: CGPoint, media: CGRect) -> CGPoint {
+        let ratio = newZoom / oldZoom
+        return CGPoint(x: (anchor.x - media.midX) - ratio * (anchor.x - media.midX - offset.x),
+                       y: (anchor.y - media.midY) - ratio * (anchor.y - media.midY - offset.y))
+    }
+
     /// Corner order: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right.
     static func corners(of rect: CGRect) -> [CGPoint] {
         [rect.origin,

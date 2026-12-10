@@ -2,35 +2,55 @@ import UIKit
 
 // MARK: - Crop overlay (shared with the photo editor)
 
-final class CropOverlayView: UIView {
+final class CropOverlayView: UIView, UIGestureRecognizerDelegate {
     var videoRect: CGRect = .zero {
         didSet { setNeedsDisplay() }
     }
     var aspectRatio: CGFloat?
     var onChange: (() -> Void)?
-    private var crop = CGRect(x: 0, y: 0, width: 1, height: 1)
+    /// The frame, normalized to `videoRect`; the picture is zoomed (`zoom`) and moved (`offset`, as a
+    /// fraction of `videoRect`'s size) underneath it.
+    private var frameN = CGRect(x: 0, y: 0, width: 1, height: 1)
+    private var zoom: CGFloat = 1
+    private var offsetN = CGPoint.zero
 
     private enum Drag {
-        case none, move
+        case none, move, content
         case corner(Int) // 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right
     }
     private var drag: Drag = .none
-    private var startCropRect: CGRect = .zero
+    private var startFrame: CGRect = .zero
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         backgroundColor = .clear
         isUserInteractionEnabled = true
         let pan = UIPanGestureRecognizer(target: self, action: #selector(pan(_:)))
+        pan.maximumNumberOfTouches = 1
+        let twoFingerPan = UIPanGestureRecognizer(target: self, action: #selector(panContent(_:)))
+        twoFingerPan.minimumNumberOfTouches = 2
+        twoFingerPan.delegate = self
+        addGestureRecognizer(twoFingerPan)
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinch(_:)))
+        pan.delegate = self
+        pinch.delegate = self
         addGestureRecognizer(pan)
+        addGestureRecognizer(pinch)
     }
 
     required init?(coder: NSCoder) { fatalError("Use init()") }
 
-    func normalizedCrop() -> CGRect { crop }
+    /// The part of the media shown inside the frame.
+    func normalizedCrop() -> CGRect {
+        guard videoRect.width > 1, videoRect.height > 1 else { return frameN }
+        let visible = CropGeometry.visibleRect(frame: frameRectInView(), zoom: zoom, offset: offsetInView(), media: videoRect)
+        return CropGeometry.normalized(visible, in: videoRect).map(CropGeometry.sanitizedNormalized) ?? frameN
+    }
 
     func setNormalizedCrop(_ value: CGRect) {
-        crop = CropGeometry.sanitizedNormalized(value)
+        frameN = CropGeometry.sanitizedNormalized(value)
+        zoom = 1
+        offsetN = .zero
         setNeedsDisplay()
         onChange?()
     }
@@ -38,25 +58,43 @@ final class CropOverlayView: UIView {
     func setAspectRatioKeepingCenter(_ ratio: CGFloat) {
         aspectRatio = ratio
         guard videoRect.width > 1, videoRect.height > 1 else { return }
-        let current = cropRectInView()
+        let current = frameRectInView()
         let center = CGPoint(x: current.midX, y: current.midY)
-        setCropRectInView(CropGeometry.aspectRect(ratio: ratio, center: center, in: videoRect))
+        setFrameInView(CropGeometry.aspectRect(ratio: ratio, center: center, in: videoRect))
     }
 
-    private func cropRectInView() -> CGRect {
-        CropGeometry.viewRect(for: crop, in: videoRect)
+    private func frameRectInView() -> CGRect { CropGeometry.viewRect(for: frameN, in: videoRect) }
+
+    private func offsetInView() -> CGPoint {
+        CGPoint(x: offsetN.x * videoRect.width, y: offsetN.y * videoRect.height)
     }
 
-    private func setCropRectInView(_ rect: CGRect) {
+    /// Zoom and move of the picture under the frame, about the overlay's center (which is `videoRect`'s center).
+    var contentTransform: CGAffineTransform {
+        guard videoRect.width > 1, videoRect.height > 1 else { return .identity }
+        let offset = offsetInView()
+        return CGAffineTransform(a: zoom, b: 0, c: 0, d: zoom, tx: offset.x, ty: offset.y)
+    }
+
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+    private func setFrameInView(_ rect: CGRect) {
         guard let normalized = CropGeometry.normalized(rect, in: videoRect) else { return }
-        crop = normalized
+        frameN = normalized
+        clampOffset()
         setNeedsDisplay()
         onChange?()
     }
 
+    private func clampOffset() {
+        let clamped = CropGeometry.clampedOffset(offsetInView(), zoom: zoom, frame: frameRectInView(), media: videoRect)
+        offsetN = CGPoint(x: clamped.x / videoRect.width, y: clamped.y / videoRect.height)
+    }
+
     override func draw(_ rect: CGRect) {
         guard videoRect.width > 1, videoRect.height > 1 else { return }
-        let cropRect = cropRectInView()
+        let cropRect = frameRectInView()
         let outside = UIBezierPath(rect: bounds)
         outside.append(UIBezierPath(rect: cropRect))
         outside.usesEvenOddFillRule = true
@@ -96,32 +134,68 @@ final class CropOverlayView: UIView {
         corners.stroke()
     }
 
+    /// Pinch zooms the picture under the frame, around the frame's center.
+    @objc private func pinch(_ gesture: UIPinchGestureRecognizer) {
+        guard gesture.state == .changed, videoRect.width > 1, videoRect.height > 1 else { return }
+        let newZoom = min(CropGeometry.maximumZoom, max(1, zoom * gesture.scale))
+        let frame = frameRectInView()
+        let offset = CropGeometry.offset(afterZoomFrom: zoom, to: newZoom, offset: offsetInView(),
+                                         anchor: CGPoint(x: frame.midX, y: frame.midY), media: videoRect)
+        zoom = newZoom
+        offsetN = CGPoint(x: offset.x / videoRect.width, y: offset.y / videoRect.height)
+        clampOffset()
+        gesture.scale = 1
+        setNeedsDisplay()
+        onChange?()
+    }
+
+    /// Two fingers always move the picture under the frame.
+    @objc private func panContent(_ gesture: UIPanGestureRecognizer) {
+        guard gesture.state == .changed else { return }
+        moveContent(by: gesture.translation(in: self))
+        gesture.setTranslation(.zero, in: self)
+    }
+
+    private func moveContent(by translation: CGPoint) {
+        guard videoRect.width > 1, videoRect.height > 1 else { return }
+        let offset = offsetInView()
+        let moved = CGPoint(x: offset.x + translation.x, y: offset.y + translation.y)
+        let clamped = CropGeometry.clampedOffset(moved, zoom: zoom, frame: frameRectInView(), media: videoRect)
+        offsetN = CGPoint(x: clamped.x / videoRect.width, y: clamped.y / videoRect.height)
+        setNeedsDisplay()
+        onChange?()
+    }
+
+    /// One finger: corners resize the frame, inside moves it, outside moves the picture.
     @objc private func pan(_ gesture: UIPanGestureRecognizer) {
         let point = gesture.location(in: self)
         switch gesture.state {
         case .began:
-            startCropRect = cropRectInView()
-            let corners = CropGeometry.corners(of: startCropRect)
+            startFrame = frameRectInView()
+            let corners = CropGeometry.corners(of: startFrame)
             if let index = corners.firstIndex(where: { hypot($0.x - point.x, $0.y - point.y) < 36 }) {
                 drag = .corner(index)
-            } else if startCropRect.contains(point) {
+            } else if startFrame.contains(point) {
                 drag = .move
             } else {
-                drag = .none
+                drag = .content
             }
         case .changed:
             let translation = gesture.translation(in: self)
             switch drag {
             case .none:
                 break
+            case .content:
+                moveContent(by: translation)
+                gesture.setTranslation(.zero, in: self)
             case .move:
-                var moved = startCropRect
+                var moved = startFrame
                 moved.origin.x += translation.x
                 moved.origin.y += translation.y
-                setCropRectInView(CropGeometry.clamped(moved, to: videoRect))
+                setFrameInView(CropGeometry.clamped(moved, to: videoRect))
             case .corner(let index):
-                setCropRectInView(CropGeometry.resized(startCropRect, corner: index, translation: translation,
-                                                       aspectRatio: aspectRatio, in: videoRect))
+                setFrameInView(CropGeometry.resized(startFrame, corner: index, translation: translation,
+                                                    aspectRatio: aspectRatio, in: videoRect))
             }
         default:
             drag = .none

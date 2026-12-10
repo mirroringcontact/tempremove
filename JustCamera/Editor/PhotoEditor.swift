@@ -56,11 +56,13 @@ final class PhotoEditorViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        imageView.transform = .identity
         imageView.frame = preview.bounds
         cropOverlay.frame = preview.bounds
         if let image = imageView.image {
             cropOverlay.videoRect = VideoEditorViewController.aspectFitRect(image.size, in: preview.bounds)
         }
+        if !cropOverlay.isHidden { imageView.transform = cropOverlay.contentTransform }
     }
 
     // MARK: - Interface
@@ -93,6 +95,7 @@ final class PhotoEditorViewController: UIViewController {
         imageView.contentMode = .scaleAspectFit
         preview.addSubview(imageView)
         preview.addSubview(cropOverlay)
+        cropOverlay.onChange = { [weak self] in self?.view.setNeedsLayout() }
         preview.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(preview)
 
@@ -106,7 +109,7 @@ final class PhotoEditorViewController: UIViewController {
         aspectControl.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .normal)
         aspectControl.addTarget(self, action: #selector(aspectChanged), for: .valueChanged)
         let cropHint = UILabel()
-        cropHint.text = "Тяните рамку, чтобы двигать, и углы — чтобы изменить размер."
+        cropHint.text = "Рамку двигайте и тяните за углы. Щипок приближает картинку, двумя пальцами или за рамкой её можно сдвинуть."
         cropHint.font = .preferredFont(forTextStyle: .caption1)
         cropHint.textColor = .secondaryLabel
         cropHint.textAlignment = .center

@@ -74,11 +74,11 @@ final class VideoEditorViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        layoutPlayerLayer()
         cropOverlay.frame = preview.bounds
         if displaySize.width > 1, displaySize.height > 1 {
             cropOverlay.videoRect = Self.aspectFitRect(orientedSize, in: preview.bounds)
         }
+        layoutPlayerLayer()
     }
 
     /// Fills the preview with the player turned by `quarterTurns`; odd turns swap the layer's sides.
@@ -90,7 +90,8 @@ final class VideoEditorViewController: UIViewController {
         playerLayer.setAffineTransform(.identity)
         playerLayer.bounds = CGRect(origin: .zero, size: size)
         playerLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
-        playerLayer.setAffineTransform(CGAffineTransform(rotationAngle: -CGFloat(quarterTurns) * .pi / 2))
+        let rotation = CGAffineTransform(rotationAngle: -CGFloat(quarterTurns) * .pi / 2)
+        playerLayer.setAffineTransform(cropOverlay.isHidden ? rotation : rotation.concatenating(cropOverlay.contentTransform))
         CATransaction.commit()
     }
 
@@ -139,6 +140,7 @@ final class VideoEditorViewController: UIViewController {
         playerLayer.videoGravity = .resizeAspect
         preview.addSubview(cropOverlay)
         cropOverlay.isHidden = true
+        cropOverlay.onChange = { [weak self] in self?.view.setNeedsLayout() }
         preview.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(preview)
 
@@ -220,7 +222,7 @@ final class VideoEditorViewController: UIViewController {
         aspectControl.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .normal)
         aspectControl.addTarget(self, action: #selector(aspectChanged), for: .valueChanged)
         let cropHint = UILabel()
-        cropHint.text = "Тяните рамку, чтобы двигать, и углы — чтобы изменить размер."
+        cropHint.text = "Рамку двигайте и тяните за углы. Щипок приближает картинку, двумя пальцами или за рамкой её можно сдвинуть."
         cropHint.font = .preferredFont(forTextStyle: .caption1)
         cropHint.textColor = .secondaryLabel
         cropHint.textAlignment = .center
