@@ -25,7 +25,7 @@ struct RecordingWriter {
                 AVVideoWidthKey: size.width,
                 AVVideoHeightKey: size.height,
                 AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: 12_000_000,
+                    AVVideoAverageBitRateKey: 36_000_000,
                     AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
                 ]
             ]
