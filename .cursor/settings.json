@@ -1,7 +1,1 @@
-{
-  "plugins": {
-    "affaan-m-ecc/ecc": {
-      "enabled": true
-    }
-  }
-}
+{}
