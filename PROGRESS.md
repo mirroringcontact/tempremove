@@ -9,7 +9,7 @@ https://claude.ai/artifact/2qoocyNAsUH532wocJs9jN
   CaptureEngine, RecordingPipeline, ExternalDisplayService, AppCoordinator, разделённая медиатека, EditService.
   Тесты собираются и идут (цель приложения называется `TestCamera`).
 - Закрыты баги 1, 2, 3, 5, 6, 7, 10, 11, 12; баг 4 частично. Тексты запросов доступа — на английском.
-- Единый просмотрщик фото и видео (`MediaViewerController`), время и миллисекунды при перемотке.
+- Единый просмотрщик фото и видео (`MediaViewerController`). При перемотке слева сотые (`15:00.60`), справа длительность без дроби (`15:00`) с отступом от края капсулы.
 
 ## В работе
 - (пусто)

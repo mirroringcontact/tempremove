@@ -132,13 +132,15 @@ final class VideoProgressBar: UIView {
             muteButton.widthAnchor.constraint(equalToConstant: 44)
         ])
         // Over the buttons, not in the stack: the slider keeps its width under the finger.
-        // With milliseconds the times are wider than the buttons; they grow toward the slider.
+        // Times grow toward the slider. The total time is right-aligned and inset to the
+        // mute icon: the 20pt symbol sits 12pt inside the 44pt button.
         glass.contentView.addSubview(currentTimeLabel)
         glass.contentView.addSubview(totalTimeLabel)
+        totalTimeLabel.textAlignment = .right
         NSLayoutConstraint.activate([
             currentTimeLabel.leadingAnchor.constraint(equalTo: playButton.leadingAnchor),
             currentTimeLabel.centerYAnchor.constraint(equalTo: playButton.centerYAnchor),
-            totalTimeLabel.trailingAnchor.constraint(equalTo: muteButton.trailingAnchor),
+            totalTimeLabel.trailingAnchor.constraint(equalTo: muteButton.trailingAnchor, constant: -12),
             totalTimeLabel.centerYAnchor.constraint(equalTo: muteButton.centerYAnchor)
         ])
         setMuted(true)
@@ -224,25 +226,33 @@ final class VideoProgressBar: UIView {
 
     private func updateTimeLabels() {
         guard let duration = player?.currentItem?.duration, duration.isNumeric, duration.seconds > 0 else {
-            currentTimeLabel.text = "0:00.000"
-            totalTimeLabel.text = "0:00.000"
+            currentTimeLabel.text = Self.timeText(0, centiseconds: true)
+            totalTimeLabel.text = Self.timeText(0, centiseconds: false)
             return
         }
-        currentTimeLabel.text = Self.timeText(duration.seconds * Double(slider.value))
-        totalTimeLabel.text = Self.timeText(duration.seconds)
+        currentTimeLabel.text = Self.timeText(
+            duration.seconds * Double(slider.value),
+            centiseconds: true
+        )
+        totalTimeLabel.text = Self.timeText(duration.seconds, centiseconds: false)
     }
 
-    /// "m:ss.mmm", or "h:mm:ss.mmm" past an hour.
-    private static func timeText(_ seconds: Double) -> String {
-        let milliseconds = max(0, Int((seconds * 1000).rounded(.down)))
-        let total = milliseconds / 1000
+    /// Rounded down. Centiseconds: `m:ss.cc` or `h:mm:ss.cc`. Whole seconds: `m:ss` or `h:mm:ss`.
+    static func timeText(_ seconds: Double, centiseconds: Bool) -> String {
+        let scale = centiseconds ? 100 : 1
+        let units = max(0, Int((seconds * Double(scale)).rounded(.down)))
+        let total = units / scale
         let hours = total / 3600
         let minutes = total / 60 % 60
         let rest = total % 60
-        let fraction = milliseconds % 1000
-        return hours > 0
-            ? String(format: "%d:%02d:%02d.%03d", hours, minutes, rest, fraction)
-            : String(format: "%d:%02d.%03d", minutes, rest, fraction)
+        if hours > 0 {
+            return centiseconds
+                ? String(format: "%d:%02d:%02d.%02d", hours, minutes, rest, units % 100)
+                : String(format: "%d:%02d:%02d", hours, minutes, rest)
+        }
+        return centiseconds
+            ? String(format: "%d:%02d.%02d", minutes, rest, units % 100)
+            : String(format: "%d:%02d", minutes, rest)
     }
 
     private static func timeLabel() -> UILabel {
