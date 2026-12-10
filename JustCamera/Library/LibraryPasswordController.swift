@@ -126,10 +126,12 @@ final class LibraryPasswordController: UIViewController {
         revealKeypadIfLandscape()
     }
 
-    /// Launch can still be portrait for a moment because the photo picker needs that
-    /// orientation in Info.plist. Measure the keypad only after the scene is landscape.
+    /// Portrait stays in Info.plist for the photo picker, so the first layout can still be portrait.
+    /// The keypad waits until the scene itself is landscape and no rotation is running.
     private func revealKeypadIfLandscape() {
-        guard orientationTransitions == 0, view.bounds.width > view.bounds.height, keypad.bounds.height > 1 else { return }
+        let sceneIsLandscape = view.window?.windowScene?.effectiveGeometry.interfaceOrientation.isLandscape == true
+        guard orientationTransitions == 0, sceneIsLandscape,
+              view.bounds.width > view.bounds.height, keypad.bounds.height > 1 else { return }
         if !keypadReady {
             keypadReady = true
             keypadDistance = keypad.bounds.height + view.safeAreaInsets.bottom + 28

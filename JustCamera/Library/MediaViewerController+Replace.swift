@@ -56,7 +56,7 @@ extension MediaViewerController: PHPickerViewControllerDelegate {
             spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor)
         ])
         spinner.startAnimating()
-        topBar.replaceButton.isEnabled = false
+        topBar.moreButton.isEnabled = false
         actionTask = Task { [weak self] in
             var failure: String?
             var replacement: SavedMedia?
@@ -77,7 +77,7 @@ extension MediaViewerController: PHPickerViewControllerDelegate {
             }
             spinner.removeFromSuperview()
             guard let self else { return }
-            topBar.replaceButton.isEnabled = true
+            topBar.moreButton.isEnabled = true
             actionTask = nil
             if let failure {
                 showResult("Не удалось заменить файл.\n" + failure)

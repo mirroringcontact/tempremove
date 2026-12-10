@@ -124,11 +124,12 @@ final class AppCoordinator {
         password.allowsCancel = false
         password.onSubmit = { [weak self] _ in self?.didUnlock() }
         lockController = password
-        showOverlay(password)
+        showOverlay(password, animated: false)
     }
 
     private func didUnlock() {
         lockController = nil
+        host?.revealCameraPreview()
         let keepsScreens = route.showsLibraryContent && profileUnderLock != nil
             && profileUnderLock == access.currentProfile
         profileUnderLock = nil

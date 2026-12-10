@@ -98,8 +98,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         ])
         topBar.backButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
         topBar.shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .touchUpInside)
-        topBar.saveButton.addAction(UIAction { [weak self] _ in self?.saveToHiddenAlbum() }, for: .touchUpInside)
-        topBar.replaceButton.addAction(UIAction { [weak self] _ in self?.replaceFromPhotos() }, for: .touchUpInside)
+        topBar.moreButton.menu = moreMenu()
         topBar.editButton.addAction(UIAction { [weak self] _ in self?.edit() }, for: .touchUpInside)
         topBar.infoButton.addAction(UIAction { [weak self] _ in self?.showInfo() }, for: .touchUpInside)
         topBar.rotateButton.addAction(UIAction { [weak self] _ in
@@ -241,6 +240,17 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
     private func close() {
         ButtonHaptics.shared.play()
         closeAppOverlay()
+    }
+
+    private func moreMenu() -> UIMenu {
+        UIMenu(children: [
+            UIAction(title: "Сохранить в скрытое", image: UIImage(systemName: "square.and.arrow.down")) { [weak self] _ in
+                self?.saveToHiddenAlbum()
+            },
+            UIAction(title: "Заменить файл другим", image: UIImage(systemName: "arrow.triangle.2.circlepath")) { [weak self] _ in
+                self?.replaceFromPhotos()
+            }
+        ])
     }
 
     private func share() {

@@ -6,12 +6,11 @@ final class MediaViewerTopBar: UIView {
 
     let backButton = UIButton()
     let shareButton = MediaViewerTopBar.iconButton("square.and.arrow.up", label: "Поделиться")
-    let saveButton = MediaViewerTopBar.iconButton("square.and.arrow.down", label: "Сохранить в скрытый альбом Фото")
-    let replaceButton = MediaViewerTopBar.iconButton("arrow.triangle.2.circlepath", label: "Заменить файлом из Фото")
     let editButton = MediaViewerTopBar.iconButton("slider.horizontal.3", label: "Редактировать")
     let infoButton = MediaViewerTopBar.iconButton("info.circle", label: "Информация о файле")
     let rotateButton = MediaViewerTopBar.iconButton("rotate.right", label: "Повернуть")
     let deleteButton = MediaViewerTopBar.iconButton("trash", label: "Удалить")
+    let moreButton = MediaViewerTopBar.iconButton("ellipsis", label: "Ещё")
     private let dateLabel = UILabel()
     private let timeLabel = UILabel()
 
@@ -41,10 +40,10 @@ final class MediaViewerTopBar: UIView {
         backButton.configuration = back
         backButton.accessibilityLabel = "Назад"
         backButton.translatesAutoresizingMaskIntoConstraints = false
-        saveButton.addHiddenAlbumBadge()
+        moreButton.showsMenuAsPrimaryAction = true
 
-        let left = Self.group([shareButton, saveButton])
-        let right = Self.group([replaceButton, editButton, infoButton, rotateButton, deleteButton])
+        let left = Self.group([shareButton])
+        let right = Self.group([editButton, infoButton, rotateButton, deleteButton, moreButton])
         let datePill = makeDatePill()
         for item in [backButton, left, datePill, right] { addSubview(item) }
 

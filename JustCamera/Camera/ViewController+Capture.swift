@@ -36,12 +36,7 @@ extension ViewController {
             break
         case .configured(let quality):
             captureQuality = quality
-            previewLayer = AVCaptureVideoPreviewLayer(session: capture.session)
-            previewLayer.backgroundColor = UIColor.black.cgColor
-            previewLayer.videoGravity = .resizeAspectFill
-            layoutCameraPreview()
-            videoView.layer.addSublayer(previewLayer)
-            updatePreviewOrientation()
+            installPreviewLayer(visible: !isAppLocked)
             registerTVPreview()
         case .failed(let message):
             darkView.alpha = 0
@@ -81,6 +76,26 @@ extension ViewController {
 
     func resumeCaptureSession() {
         capture.resume()
+    }
+
+    /// Builds the preview layer so rotation and the TV can follow the camera.
+    /// While the app is locked the layer stays out of the window: launch must not show a live frame.
+    func installPreviewLayer(visible: Bool) {
+        if previewLayer == nil {
+            let layer = AVCaptureVideoPreviewLayer(session: capture.session)
+            layer.backgroundColor = UIColor.black.cgColor
+            layer.videoGravity = .resizeAspectFill
+            previewLayer = layer
+        }
+        updatePreviewOrientation()
+        guard visible, previewLayer.superlayer == nil else { return }
+        layoutCameraPreview()
+        videoView.layer.addSublayer(previewLayer)
+    }
+
+    func revealCameraPreview() {
+        guard !isAppLocked else { return }
+        installPreviewLayer(visible: true)
     }
 
     func flipCamera() {

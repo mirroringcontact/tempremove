@@ -3,6 +3,10 @@ import UIKit
 /// Showing and closing screens. Every screen is a child of the camera controller,
 /// laid over the camera preview, so capture keeps its layer and the TV keeps its scene.
 extension AppCoordinator {
+    /// The preview is drawn 1% outside the camera view. The lock screen overhangs by more than that,
+    /// so a rotating launch cannot show a strip of the picture around the PIN.
+    private static let lockCoverOutset: CGFloat = 24
+
     private static func openEvent(for controller: UIViewController) -> AppRoute.Event? {
         switch controller {
         case is MediaViewerController: return .openViewer
@@ -93,10 +97,14 @@ extension AppCoordinator {
         overlays.append(controller)
         host.addChild(controller)
         controller.beginAppearanceTransition(true, animated: animated)
-        controller.view.frame = fullScreenFrame(in: host, window: window)
-        controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        if controller is LibraryPasswordController {
+            pinLockCover(controller.view, to: host)
+        } else {
+            controller.view.frame = fullScreenFrame(in: host, window: window)
+            controller.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            host.view.addSubview(controller.view)
+        }
         controller.view.accessibilityViewIsModal = true
-        host.view.addSubview(controller.view)
         host.view.accessibilityElements = [controller.view as Any]
         host.refreshInterfaceOrientation()
         let finish = { [weak host] in
@@ -141,6 +149,20 @@ extension AppCoordinator {
         } else {
             finish()
         }
+    }
+
+    private func pinLockCover(_ cover: UIView, to host: ViewController) {
+        let outset = Self.lockCoverOutset
+        cover.translatesAutoresizingMaskIntoConstraints = false
+        cover.frame = host.view.bounds.insetBy(dx: -outset, dy: -outset)
+        host.view.addSubview(cover)
+        NSLayoutConstraint.activate([
+            cover.leadingAnchor.constraint(equalTo: host.view.leadingAnchor, constant: -outset),
+            cover.trailingAnchor.constraint(equalTo: host.view.trailingAnchor, constant: outset),
+            cover.topAnchor.constraint(equalTo: host.view.topAnchor, constant: -outset),
+            cover.bottomAnchor.constraint(equalTo: host.view.bottomAnchor, constant: outset)
+        ])
+        host.view.layoutIfNeeded()
     }
 
     // MARK: Library video

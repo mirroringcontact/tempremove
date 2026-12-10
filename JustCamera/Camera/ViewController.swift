@@ -50,6 +50,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        view.backgroundColor = .black
+        videoView.backgroundColor = .black
         let libraryHold = UILongPressGestureRecognizer(target: self, action: #selector(openLibraryClicked(_:)))
         libraryHold.minimumPressDuration = 1
         libraryHold.delegate = self
@@ -85,18 +87,6 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         guard size.width > 1, size.height > 1 else { return }
         let aspect = size.width / size.height
         recorder.setPreviewAspect(aspect)
-    }
-
-    override func viewIsAppearing(_ animated: Bool) {
-        super.viewIsAppearing(animated)
-        guard let scene = view.window?.windowScene,
-              !scene.effectiveGeometry.interfaceOrientation.isLandscape else { return }
-        let mask = landscapeMaskAfterPortrait(
-            device: UIDevice.current.orientation,
-            interface: scene.effectiveGeometry.interfaceOrientation
-        )
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
-        setNeedsUpdateOfSupportedInterfaceOrientations()
     }
 
     func refreshInterfaceOrientation() {

@@ -10,7 +10,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Use this method to optionally configure and attach the UIWindow `window` to the provided UIWindowScene `scene`.
         // If using a storyboard, the `window` property will automatically be initialized and attached to the scene.
         // This delegate does not imply the connecting scene or session are new (see `application:configurationForConnectingSceneSession` instead).
-        guard let windowScene = scene as? UIWindowScene, let window,
+        guard scene is UIWindowScene, let window,
               let appDelegate = UIApplication.shared.delegate as? AppDelegate else { return }
         let environment = appDelegate.environment
         let media = environment.media
@@ -21,18 +21,16 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             print("Staging recovery: \(report)")
             #endif
         }
+        window.backgroundColor = .black
         if let camera = window.rootViewController as? ViewController {
             camera.environment = environment
             let coordinator = AppCoordinator(environment: environment, host: camera)
             camera.coordinator = coordinator
             self.coordinator = coordinator
-        }
-        windowScene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { _ in }
-        let screen = windowScene.screen
-        window.frame = windowScene.coordinateSpace.convert(screen.bounds, from: screen.coordinateSpace)
-        if let rootView = window.rootViewController?.view {
-            rootView.frame = window.convert(screen.bounds, from: screen.coordinateSpace)
-            rootView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            // The lock screen goes up before the first frame. The scene keeps the size UIKit
+            // gave it: forcing screen.bounds here laid the PIN out in the wrong orientation.
+            camera.loadViewIfNeeded()
+            coordinator.presentLockIfNeeded()
         }
     }
 
