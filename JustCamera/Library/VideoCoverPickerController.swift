@@ -17,6 +17,8 @@ final class VideoCoverPickerController: UIViewController {
     private var duration: Double = 0
     private var currentImage: UIImage?
     private var generation: Task<Void, Never>?
+    private var pendingSeconds: Double?
+    private var pendingExact = false
 
     init(url: URL, onPick: @escaping (UIImage) -> Void) {
         self.url = url
@@ -25,8 +27,6 @@ final class VideoCoverPickerController: UIViewController {
         generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: 1280, height: 1280)
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
     }
@@ -59,6 +59,8 @@ final class VideoCoverPickerController: UIViewController {
 
         slider.isEnabled = false
         slider.addAction(UIAction { [weak self] _ in self?.sliderChanged() }, for: .valueChanged)
+        slider.addAction(UIAction { [weak self] _ in self?.sliderChanged(exact: true) },
+                         for: [.touchUpInside, .touchUpOutside])
 
         let buttons = UIStackView(arrangedSubviews: [cancelButton, UIView(), chooseButton])
         buttons.axis = .horizontal
@@ -89,21 +91,33 @@ final class VideoCoverPickerController: UIViewController {
         }
     }
 
-    private func sliderChanged() {
-        show(at: Double(slider.value) * duration)
+    private func sliderChanged(exact: Bool = false) {
+        show(at: Double(slider.value) * duration, exact: exact)
     }
 
-    private func show(at seconds: Double) {
+    /// While dragging, frames are generated one at a time and only the latest requested one is kept,
+    /// so the picture follows the thumb instead of waiting for the drag to end.
+    private func show(at seconds: Double, exact: Bool = false) {
         timeLabel.text = Self.format(seconds)
-        generation?.cancel()
-        let generator = generator
+        pendingSeconds = seconds
+        pendingExact = exact
+        guard generation == nil else { return }
         generation = Task { [weak self] in
-            let time = CMTime(seconds: min(seconds, max(0, (self?.duration ?? 0) - 0.05)), preferredTimescale: 600)
-            guard let frame = try? await generator.image(at: time).image, !Task.isCancelled, let self else { return }
-            let image = UIImage(cgImage: frame)
-            currentImage = image
-            imageView.image = image
-            chooseButton.isEnabled = true
+            while let self, let target = pendingSeconds {
+                let isExact = pendingExact
+                pendingSeconds = nil
+                let tolerance = isExact ? CMTime.zero : CMTime(seconds: 0.4, preferredTimescale: 600)
+                generator.requestedTimeToleranceBefore = tolerance
+                generator.requestedTimeToleranceAfter = tolerance
+                let time = CMTime(seconds: min(target, max(0, duration - 0.05)), preferredTimescale: 600)
+                if let frame = try? await generator.image(at: time).image {
+                    let image = UIImage(cgImage: frame)
+                    currentImage = image
+                    imageView.image = image
+                    chooseButton.isEnabled = true
+                }
+            }
+            self?.generation = nil
         }
     }
 
