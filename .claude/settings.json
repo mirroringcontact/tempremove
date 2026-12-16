@@ -1,5 +1,19 @@
 {
+  "extraKnownMarketplaces": {
+    "context-mode": {
+      "source": {
+        "source": "github",
+        "repo": "mksglu/context-mode"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "context-mode@context-mode": true
+  },
   "permissions": {
+    "allow": [
+      "mcp__plugin_context-mode_context-mode"
+    ],
     "deny": [
       "Read(./DerivedData/**)",
       "Read(./build/**)",
