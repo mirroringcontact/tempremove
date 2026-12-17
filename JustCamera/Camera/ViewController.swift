@@ -87,6 +87,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         guard size.width > 1, size.height > 1 else { return }
         let aspect = size.width / size.height
         recorder.setPreviewAspect(aspect)
+        display.recordingAspect = aspect
     }
 
     func refreshInterfaceOrientation() {
