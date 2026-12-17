@@ -25,6 +25,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     var previewLayer: AVCaptureVideoPreviewLayer!
     /// Darkens the part of the preview outside the 16:9 frame, the only part that is recorded.
     let recordingDim = CAShapeLayer()
+    /// Invisible button in the top right corner: a long press hides or shows the dimming. Recording and TV do not change.
+    private let dimToggleButton = UIButton(type: .custom)
     var previewRotationCoordinator: AVCaptureDevice.RotationCoordinator?
     var previewRotationObservation: NSKeyValueObservation?
     var lastLandscapeOrientation: AVCaptureVideoOrientation = .landscapeRight
@@ -64,6 +66,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         cameraHold.delegate = self
         cameraHold.delaysTouchesBegan = false
         flipButton.addGestureRecognizer(cameraHold)
+        installDimToggleButton()
         setupRemoteControlEvents()
         installQualityTitle()
         setupCaptureSession()
@@ -149,7 +152,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard gestureRecognizer is UILongPressGestureRecognizer,
-              gestureRecognizer.view === libraryButton || gestureRecognizer.view === flipButton else { return true }
+              gestureRecognizer.view === libraryButton || gestureRecognizer.view === flipButton
+                || gestureRecognizer.view === dimToggleButton else { return true }
         ButtonHaptics.shared.play()
         return true
     }
@@ -157,6 +161,28 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     @objc func openLibraryClicked(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began, !isAppLocked else { return }
         coordinator?.presentLibrary()
+    }
+
+    private func installDimToggleButton() {
+        dimToggleButton.backgroundColor = .clear
+        dimToggleButton.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(dimToggleButton)
+        NSLayoutConstraint.activate([
+            dimToggleButton.topAnchor.constraint(equalTo: view.topAnchor),
+            dimToggleButton.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            dimToggleButton.widthAnchor.constraint(equalToConstant: 168),
+            dimToggleButton.heightAnchor.constraint(equalToConstant: 168)
+        ])
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(dimToggleHeld(_:)))
+        hold.minimumPressDuration = 1
+        hold.delegate = self
+        hold.delaysTouchesBegan = false
+        dimToggleButton.addGestureRecognizer(hold)
+    }
+
+    @objc private func dimToggleHeld(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        recordingDim.isHidden.toggle()
     }
 
     @objc func flipClicked(_ gesture: UILongPressGestureRecognizer) {
