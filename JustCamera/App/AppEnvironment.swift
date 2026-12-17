@@ -10,6 +10,7 @@ final class AppEnvironment {
     let recorder: RecordingPipeline
     let edits: EditService
     let display = ExternalDisplayService()
+    let skinSmoother = SkinSmoother()
 
     init(access: AccessSession, media: MediaStore, audio: AudioSessionService = .shared) {
         self.access = access

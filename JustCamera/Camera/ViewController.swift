@@ -25,6 +25,10 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     var previewLayer: AVCaptureVideoPreviewLayer!
     /// Darkens the part of the preview outside the 16:9 frame, the only part that is recorded.
     let recordingDim = CAShapeLayer()
+    /// Filtered camera picture shown over the plain preview while the skin filter is on.
+    let skinFilterLayer = AVSampleBufferDisplayLayer()
+    let skinFilterLabel = UILabel()
+    var skinSmoother: SkinSmoother { environment.skinSmoother }
     /// Invisible button in the top right corner: a long press hides or shows the dimming. Recording and TV do not change.
     private let dimToggleButton = UIButton(type: .custom)
     var previewRotationCoordinator: AVCaptureDevice.RotationCoordinator?
@@ -69,6 +73,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         installDimToggleButton()
         setupRemoteControlEvents()
         installQualityTitle()
+        installSkinFilter()
         setupCaptureSession()
     }
 
@@ -86,6 +91,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         previewLayer?.frame = videoView.bounds
         updateRecordingDim()
         CATransaction.commit()
+        layoutSkinFilterLayer()
         let size = videoView.bounds.size
         if size.width > 1, size.height > 1 {
             recorder.setViewAspect(size.width / size.height)

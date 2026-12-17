@@ -91,6 +91,7 @@ extension ViewController {
         guard visible, previewLayer.superlayer == nil else { return }
         layoutCameraPreview()
         videoView.layer.addSublayer(previewLayer)
+        videoView.layer.addSublayer(skinFilterLayer)
         videoView.layer.addSublayer(recordingDim)
     }
 
@@ -178,8 +179,11 @@ extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
 
         if output === capture.videoOutput {
-            frameSink.enqueue(sampleBuffer)
-            recorder.appendVideo(sampleBuffer)
+            let magnifier = skinSmoother
+            let frame = magnifier.process(sampleBuffer)
+            if magnifier.isEnabled { magnifier.previewFrames.enqueue(frame) }
+            frameSink.enqueue(frame)
+            recorder.appendVideo(frame)
         } else if output === capture.audioOutput {
             recorder.appendAudio(sampleBuffer)
         }
