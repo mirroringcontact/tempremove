@@ -56,6 +56,7 @@ extension ViewController {
             let degrees = output.isVideoMirrored ? -remainingRotation : remainingRotation
             display.cameraRotationDegrees = degrees
             recorder.setRotation(degrees: degrees)
+            updateRecordingDim()
         }
     }
 

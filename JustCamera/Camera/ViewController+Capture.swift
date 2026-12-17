@@ -84,13 +84,14 @@ extension ViewController {
         if previewLayer == nil {
             let layer = AVCaptureVideoPreviewLayer(session: capture.session)
             layer.backgroundColor = UIColor.black.cgColor
-            layer.videoGravity = .resizeAspect
+            layer.videoGravity = .resizeAspectFill
             previewLayer = layer
         }
         updatePreviewOrientation()
         guard visible, previewLayer.superlayer == nil else { return }
         layoutCameraPreview()
         videoView.layer.addSublayer(previewLayer)
+        videoView.layer.addSublayer(recordingDim)
     }
 
     func revealCameraPreview() {

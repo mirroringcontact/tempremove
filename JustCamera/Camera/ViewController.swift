@@ -23,6 +23,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     /// Set once before capture starts; read on videoOutputQueue.
     nonisolated(unsafe) var frameSink = CameraFrameSink()
     var previewLayer: AVCaptureVideoPreviewLayer!
+    /// Darkens the part of the preview outside the 16:9 frame, the only part that is recorded.
+    let recordingDim = CAShapeLayer()
     var previewRotationCoordinator: AVCaptureDevice.RotationCoordinator?
     var previewRotationObservation: NSKeyValueObservation?
     var lastLandscapeOrientation: AVCaptureVideoOrientation = .landscapeRight
@@ -79,7 +81,27 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         previewLayer?.frame = videoView.bounds
+        updateRecordingDim()
         CATransaction.commit()
+        let size = videoView.bounds.size
+        if size.width > 1, size.height > 1 { recorder.setViewAspect(size.width / size.height) }
+    }
+
+    /// Aspect of the recorded picture: 16:9, or 9:16 when the camera frame is turned a quarter.
+    private var recordedPictureAspect: CGFloat {
+        let swapsAxes = abs(Int((display.cameraRotationDegrees / 90).rounded())) % 2 == 1
+        return swapsAxes ? 9.0 / 16.0 : 16.0 / 9.0
+    }
+
+    func updateRecordingDim() {
+        let bounds = videoView.bounds
+        recordingDim.frame = bounds
+        recordingDim.fillRule = .evenOdd
+        recordingDim.fillColor = UIColor.black.withAlphaComponent(0.5).cgColor
+        let frame = RecordingFrameSize.frame(in: bounds, aspect: recordedPictureAspect)
+        let path = UIBezierPath(rect: bounds)
+        path.append(UIBezierPath(rect: frame))
+        recordingDim.path = path.cgPath
     }
 
     func refreshInterfaceOrientation() {
