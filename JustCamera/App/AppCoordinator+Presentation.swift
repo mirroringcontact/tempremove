@@ -69,12 +69,7 @@ extension AppCoordinator {
         isTransitioning = true
         library.willMove(toParent: nil)
         library.beginAppearanceTransition(false, animated: true)
-        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseIn]) {
-            library.view.alpha = 0
-            if !UIAccessibility.isReduceMotionEnabled {
-                library.view.transform = CGAffineTransform(translationX: 0, y: 36)
-            }
-        } completion: { [weak self] _ in
+        let finish = { [weak self] in
             library.view.removeFromSuperview()
             library.endAppearanceTransition()
             library.removeFromParent()
@@ -87,6 +82,14 @@ extension AppCoordinator {
             host?.becomeFirstResponder()
             host?.refreshInterfaceOrientation()
         }
+        // A portrait library goes behind a black cover; the camera comes out of it already in landscape.
+        if host?.turnToLandscapeCovered(whileCovered: finish) == true { return }
+        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseIn]) {
+            library.view.alpha = 0
+            if !UIAccessibility.isReduceMotionEnabled {
+                library.view.transform = CGAffineTransform(translationX: 0, y: 36)
+            }
+        } completion: { _ in finish() }
     }
 
     // MARK: Overlays

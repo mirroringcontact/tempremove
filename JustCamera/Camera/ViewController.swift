@@ -18,6 +18,9 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     /// The camera screen holds one landscape side: turning the phone to the other side flips the screen
     /// at once (`updateCameraFlip`) instead of the system's spinning rotation.
     var cameraFlipped = false
+    private var isTurningCovered = false
+    private var turnsInstantly = false
+    private var afterInstantTurn: (() -> Void)?
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         if isAppLocked { return .portrait }
         if isLibraryOnly { return .allButUpsideDown }
@@ -172,28 +175,58 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
             return
         }
-        if isLibraryOnly { return }
-        guard !current.isLandscape else { return }
-        let mask = landscapeMaskAfterPortrait(device: UIDevice.current.orientation, interface: current)
-        // The camera only exists in landscape, so coming back from portrait turns the screen.
-        // A short black cover hides the turn: the picture fades out, the scene rotates, the picture fades in.
-        guard let window = view.window, !UIAccessibility.isReduceMotionEnabled else {
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
-            return
-        }
+        if isLibraryOnly || isTurningCovered { return }
+        _ = turnToLandscapeCovered()
+    }
+
+    /// The camera only exists in landscape, so coming back from portrait turns the screen: a black cover
+    /// fades in, `whileCovered` runs, the screen turns at once (no system spin) and the cover fades out.
+    /// Returns false, without running `whileCovered`, when the screen is not portrait.
+    func turnToLandscapeCovered(whileCovered: (() -> Void)? = nil) -> Bool {
+        guard !isAppLocked, !isTurningCovered, let window = view.window, let scene = window.windowScene,
+              scene.effectiveGeometry.interfaceOrientation.isPortrait else { return false }
+        isTurningCovered = true
         let cover = UIView(frame: window.bounds)
         cover.backgroundColor = .black
         cover.alpha = 0
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        cover.isUserInteractionEnabled = false
         window.addSubview(cover)
-        UIView.animate(withDuration: 0.12, delay: 0, options: [.curveEaseOut]) {
+        UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseOut]) {
             cover.alpha = 1
-        } completion: { _ in
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
-            UIView.animate(withDuration: 0.25, delay: 0.45, options: [.curveEaseIn]) {
-                cover.alpha = 0
-            } completion: { _ in cover.removeFromSuperview() }
+        } completion: { [weak self] _ in
+            whileCovered?()
+            guard let self else { return cover.removeFromSuperview() }
+            var revealed = false
+            let reveal = { [weak self] in
+                guard !revealed else { return }
+                revealed = true
+                self?.isTurningCovered = false
+                self?.turnsInstantly = false
+                UIView.animate(withDuration: 0.25, delay: 0.05, options: [.curveEaseIn]) {
+                    cover.alpha = 0
+                } completion: { _ in cover.removeFromSuperview() }
+            }
+            afterInstantTurn = reveal
+            turnsInstantly = true
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+            let current = scene.effectiveGeometry.interfaceOrientation
+            let mask = landscapeMaskAfterPortrait(device: UIDevice.current.orientation, interface: current)
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in DispatchQueue.main.async(execute: reveal) }
+            // If the turn never reports back, the cover still goes away.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: reveal)
+        }
+        return true
+    }
+
+    /// The turn behind the cover happens at once, without the system's spinning animation.
+    override func viewWillTransition(to size: CGSize, with transition: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: transition)
+        guard turnsInstantly else { return }
+        UIView.setAnimationsEnabled(false)
+        transition.animate(alongsideTransition: nil) { [weak self] _ in
+            UIView.setAnimationsEnabled(true)
+            self?.afterInstantTurn?()
+            self?.afterInstantTurn = nil
         }
     }
 
