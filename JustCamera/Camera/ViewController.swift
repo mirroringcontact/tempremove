@@ -4,8 +4,16 @@ import CoreImage
 import UIKit
 
 final class ViewController: UIViewController, UIGestureRecognizerDelegate {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+    /// The lock screen is portrait, the library and its viewer may be either way, everything else is landscape.
+    var allowsPortraitScreens: Bool { isAppLocked || isLibraryOnly }
+    private var isLibraryOnly: Bool { coordinator?.isLibraryOpen == true && coordinator?.overlays.allSatisfy { $0 is MediaViewerController } == true }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        if isAppLocked { return .portrait }
+        return isLibraryOnly ? .allButUpsideDown : .landscape
+    }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
+        isAppLocked ? .portrait : .landscapeRight
+    }
 
     @IBOutlet weak var darkView: UIView!
     @IBOutlet weak var videoView: UIView!
@@ -24,7 +32,13 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     nonisolated(unsafe) var frameSink = CameraFrameSink()
     var previewLayer: AVCaptureVideoPreviewLayer!
     /// Darkens the part of the preview outside the 16:9 frame, the only part that is recorded.
-    let recordingDim = CAShapeLayer()
+    /// Whether the dimming was hidden is remembered between launches.
+    private static let dimHiddenKey = "cameraDimHidden"
+    let recordingDim: CAShapeLayer = {
+        let layer = CAShapeLayer()
+        layer.isHidden = UserDefaults.standard.bool(forKey: ViewController.dimHiddenKey)
+        return layer
+    }()
     /// Filtered camera picture shown over the plain preview while the skin filter is on.
     let skinFilterLayer = AVSampleBufferDisplayLayer()
     let skinFilterLabel = UILabel()
@@ -42,7 +56,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     /// Owns navigation; held by SceneDelegate.
     weak var coordinator: AppCoordinator?
     var access: AccessSession { environment.access }
-    var isAppLocked: Bool { access.isLocked }
+    /// Before SceneDelegate injects the environment the app counts as locked.
+    var isAppLocked: Bool { environment?.access.isLocked ?? true }
 
     var captureQuality: CaptureQuality = .uhd4K
     var qualityChangeID = 0
@@ -120,9 +135,34 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         setNeedsUpdateOfSupportedInterfaceOrientations()
         guard let scene = view.window?.windowScene else { return }
         let current = scene.effectiveGeometry.interfaceOrientation
+        if isAppLocked {
+            guard !current.isPortrait else { return }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+            return
+        }
+        if isLibraryOnly { return }
         guard !current.isLandscape else { return }
         let mask = landscapeMaskAfterPortrait(device: UIDevice.current.orientation, interface: current)
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+        // The camera only exists in landscape, so coming back from portrait turns the screen.
+        // A short black cover hides the turn: the picture fades out, the scene rotates, the picture fades in.
+        guard let window = view.window, !UIAccessibility.isReduceMotionEnabled else {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+            return
+        }
+        let cover = UIView(frame: window.bounds)
+        cover.backgroundColor = .black
+        cover.alpha = 0
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.isUserInteractionEnabled = false
+        window.addSubview(cover)
+        UIView.animate(withDuration: 0.12, delay: 0, options: [.curveEaseOut]) {
+            cover.alpha = 1
+        } completion: { _ in
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+            UIView.animate(withDuration: 0.25, delay: 0.45, options: [.curveEaseIn]) {
+                cover.alpha = 0
+            } completion: { _ in cover.removeFromSuperview() }
+        }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -189,6 +229,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     @objc private func dimToggleHeld(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began else { return }
         recordingDim.isHidden.toggle()
+        UserDefaults.standard.set(recordingDim.isHidden, forKey: Self.dimHiddenKey)
     }
 
     @objc func flipClicked(_ gesture: UILongPressGestureRecognizer) {

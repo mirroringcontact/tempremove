@@ -11,6 +11,10 @@ final class MediaViewerTopBar: UIView {
     let rotateButton = MediaViewerTopBar.iconButton("rotate.right", label: "Повернуть")
     let deleteButton = MediaViewerTopBar.iconButton("trash", label: "Удалить")
     let moreButton = MediaViewerTopBar.iconButton("ellipsis", label: "Ещё")
+    private var regularConstraints: [NSLayoutConstraint] = []
+    private var compactConstraints: [NSLayoutConstraint] = []
+    private var buttonWidths: [NSLayoutConstraint] = []
+    private var isCompact: Bool?
     private let dateLabel = UILabel()
     private let timeLabel = UILabel()
 
@@ -47,21 +51,44 @@ final class MediaViewerTopBar: UIView {
         let datePill = makeDatePill()
         for item in [backButton, left, datePill, right] { addSubview(item) }
 
-        NSLayoutConstraint.activate([
+        buttonWidths = [shareButton, editButton, infoButton, rotateButton, deleteButton, moreButton]
+            .map { $0.widthAnchor.constraint(equalToConstant: 48) }
+        NSLayoutConstraint.activate(buttonWidths + [
             backButton.leadingAnchor.constraint(equalTo: leadingAnchor),
-            backButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             backButton.widthAnchor.constraint(equalToConstant: Self.height),
             backButton.heightAnchor.constraint(equalToConstant: Self.height),
             left.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 12),
-            left.centerYAnchor.constraint(equalTo: centerYAnchor),
             datePill.centerXAnchor.constraint(equalTo: centerXAnchor),
+            right.trailingAnchor.constraint(equalTo: trailingAnchor)
+        ])
+        // Wide screens: one row with the date in the middle. Narrow (portrait): the buttons take the
+        // first row and the date moves to a second row under them.
+        regularConstraints = [
+            backButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+            left.centerYAnchor.constraint(equalTo: centerYAnchor),
+            right.centerYAnchor.constraint(equalTo: centerYAnchor),
             datePill.centerYAnchor.constraint(equalTo: centerYAnchor),
             datePill.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 12),
             right.leadingAnchor.constraint(greaterThanOrEqualTo: datePill.trailingAnchor, constant: 12),
-            right.trailingAnchor.constraint(equalTo: trailingAnchor),
-            right.centerYAnchor.constraint(equalTo: centerYAnchor),
             heightAnchor.constraint(equalToConstant: Self.height)
-        ])
+        ]
+        compactConstraints = [
+            backButton.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.height / 2),
+            left.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.height / 2),
+            right.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.height / 2),
+            datePill.topAnchor.constraint(equalTo: topAnchor, constant: Self.height + 10),
+            right.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 8),
+            heightAnchor.constraint(equalToConstant: Self.height + 10 + Self.height)
+        ]
+    }
+
+    /// Switches between the one-row and the two-row layout. Cheap to call on every layout pass.
+    func setCompact(_ compact: Bool) {
+        guard compact != isCompact else { return }
+        isCompact = compact
+        NSLayoutConstraint.deactivate(compact ? regularConstraints : compactConstraints)
+        NSLayoutConstraint.activate(compact ? compactConstraints : regularConstraints)
+        buttonWidths.forEach { $0.constant = compact ? 40 : 48 }
     }
 
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
@@ -122,9 +149,6 @@ final class MediaViewerTopBar: UIView {
             stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 8),
             stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -8)
         ])
-        for button in buttons {
-            button.widthAnchor.constraint(equalToConstant: 48).isActive = true
-        }
         return glass
     }
 

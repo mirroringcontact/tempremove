@@ -3,8 +3,7 @@ import UIKit
 /// One viewer for photos and videos. The top bar stays still while only the media pages;
 /// videos also get a progress bar at the bottom.
 final class MediaViewerController: UIViewController, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
 
     private enum Playback { case idle, starting, ready }
 
@@ -68,6 +67,11 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         installDismissGesture()
     }
 
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        topBar.setCompact(view.bounds.width < 600)
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         guard !didActivate, let page = currentPage else { return }
@@ -89,13 +93,20 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         view.addSubview(progressBar)
         let guide = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            topBar.topAnchor.constraint(equalTo: view.topAnchor, constant: 20),
+            topBar.topAnchor.constraint(greaterThanOrEqualTo: guide.topAnchor, constant: 8),
             topBar.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
             topBar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
-            progressBar.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20),
+            progressBar.bottomAnchor.constraint(lessThanOrEqualTo: guide.bottomAnchor, constant: -4),
             progressBar.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 40),
             progressBar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -40)
         ])
+        // Landscape keeps its 20 pt margins; in portrait the safe area pushes the bars clear of the island and home bar.
+        let topMargin = topBar.topAnchor.constraint(equalTo: view.topAnchor, constant: 20)
+        let bottomMargin = progressBar.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20)
+        topMargin.priority = .defaultHigh
+        bottomMargin.priority = .defaultHigh
+        NSLayoutConstraint.activate([topMargin, bottomMargin])
+        topBar.setCompact(view.bounds.width < 600)
         topBar.backButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
         topBar.shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .touchUpInside)
         topBar.moreButton.menu = moreMenu()

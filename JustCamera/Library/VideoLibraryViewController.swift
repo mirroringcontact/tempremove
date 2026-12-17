@@ -5,8 +5,7 @@ import PhotosUI
 import UIKit
 
 final class VideoLibraryViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIGestureRecognizerDelegate, PHPickerViewControllerDelegate {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
     var onClose: (() -> Void)?
     /// The profile this library shows. Fixed for the controller's lifetime.
     let profile: ProfileID

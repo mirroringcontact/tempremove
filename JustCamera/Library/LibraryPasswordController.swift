@@ -1,8 +1,6 @@
 import UIKit
 
 final class LibraryPasswordController: UIViewController {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
     var onSubmit: ((ProfileID) -> Void)?
     var onCancel: (() -> Void)?
     /// App entry has no way around the code. The library prompt can still be closed.
@@ -15,7 +13,14 @@ final class LibraryPasswordController: UIViewController {
     private var isRejecting = false
     private var keypadReady = false
     private var didPresentKeypad = false
-    private var keypadDistance: CGFloat = 280
+    private var keys: [UIView] = []
+    private let trailingKey = PINKeyButton.makeText(title: "") {}
+    private var portraitConstraints: [NSLayoutConstraint] = []
+    private var landscapeConstraints: [NSLayoutConstraint] = []
+    private var keyLines: [UIStackView] = []
+    private lazy var trailingCenterX = trailingKey.centerXAnchor.constraint(equalTo: keypad.trailingAnchor, constant: -44)
+    private var isPortraitLayout = true
+    private var keySizeConstraints: [NSLayoutConstraint] = []
     private var orientationTransitions = 0
     private let dotRow = UIStackView()
     private let dots = (0..<4).map { _ in UIView() }
@@ -38,35 +43,22 @@ final class LibraryPasswordController: UIViewController {
         overrideUserInterfaceStyle = .dark
         view.backgroundColor = .black
 
-        var closeConfiguration = UIButton.Configuration.glass()
-        closeConfiguration.image = UIImage(systemName: "xmark")
-        closeConfiguration.cornerStyle = .capsule
-        closeConfiguration.baseForegroundColor = .white
-        let close = UIButton(configuration: closeConfiguration, primaryAction: UIAction { [weak self] _ in
-            ButtonHaptics.shared.play()
-            self?.finish(user: nil)
-        })
-        close.accessibilityLabel = "Закрыть"
-        close.isHidden = !allowsCancel
-        close.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(close)
-
         let title = titleLabel
-        title.text = "Введите пароль"
-        title.font = .preferredFont(forTextStyle: .headline)
+        title.text = "Введите код-пароль"
+        title.font = .systemFont(ofSize: 21, weight: .regular)
         title.textColor = .white
         title.textAlignment = .center
 
         dotRow.axis = .horizontal
-        dotRow.spacing = 16
+        dotRow.spacing = 24
         dotRow.alignment = .center
         for dot in dots {
-            dot.layer.cornerRadius = 7
+            dot.layer.cornerRadius = 6.5
             dot.layer.borderWidth = 1.5
             dot.layer.borderColor = UIColor.white.cgColor
             dot.translatesAutoresizingMaskIntoConstraints = false
-            dot.widthAnchor.constraint(equalToConstant: 14).isActive = true
-            dot.heightAnchor.constraint(equalToConstant: 14).isActive = true
+            dot.widthAnchor.constraint(equalToConstant: 13).isActive = true
+            dot.heightAnchor.constraint(equalToConstant: 13).isActive = true
             dotRow.addArrangedSubview(dot)
         }
 
@@ -74,133 +66,148 @@ final class LibraryPasswordController: UIViewController {
         prompt.addArrangedSubview(dotRow)
         prompt.axis = .vertical
         prompt.alignment = .center
-        prompt.spacing = 22
+        prompt.spacing = 18
         prompt.translatesAutoresizingMaskIntoConstraints = false
         prompt.alpha = 0
         view.addSubview(prompt)
 
         buildKeypad()
+        updateDots()
         updateThrottle()
         keypad.translatesAutoresizingMaskIntoConstraints = false
         keypad.alpha = 0
         view.addSubview(keypad)
 
+        view.addSubview(trailingKey)
+        trailingKey.alpha = 0
         NSLayoutConstraint.activate([
-            close.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 16),
-            close.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
-            close.widthAnchor.constraint(equalToConstant: 44),
-            close.heightAnchor.constraint(equalToConstant: 44),
             keypad.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            keypad.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
             prompt.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            prompt.bottomAnchor.constraint(equalTo: keypad.topAnchor, constant: -28),
-            prompt.topAnchor.constraint(greaterThanOrEqualTo: close.bottomAnchor, constant: 8)
+            trailingCenterX
         ])
+        // Positions measured from the system passcode screen, as fractions of the screen height.
+        func fraction(_ item: UIView, _ attribute: NSLayoutConstraint.Attribute, _ multiplier: CGFloat) -> NSLayoutConstraint {
+            NSLayoutConstraint(item: item, attribute: attribute, relatedBy: .equal, toItem: view,
+                               attribute: .bottom, multiplier: multiplier, constant: 0)
+        }
+        portraitConstraints = [
+            fraction(prompt, .centerY, 0.224),
+            fraction(keypad, .top, 0.354),
+            fraction(trailingKey, .centerY, 0.91)
+        ]
+        landscapeConstraints = [
+            prompt.bottomAnchor.constraint(equalTo: keypad.topAnchor, constant: -12),
+            keypad.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -8),
+            trailingKey.centerYAnchor.constraint(equalTo: keypad.bottomAnchor, constant: -28)
+        ]
     }
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        let isPortrait = view.bounds.height > view.bounds.width
+        let size: CGFloat = isPortrait ? min(view.bounds.width * 0.2, 92) : 56
+        for constraint in keySizeConstraints where constraint.constant != size { constraint.constant = size }
+        keypad.spacing = isPortrait ? 20 : 10
+        trailingCenterX.constant = -size / 2
+        keyLines.forEach { $0.spacing = isPortrait ? 24 : 14 }
+        if isPortrait != isPortraitLayout || !portraitConstraints.first!.isActive && !landscapeConstraints.first!.isActive {
+            isPortraitLayout = isPortrait
+            NSLayoutConstraint.deactivate(isPortrait ? landscapeConstraints : portraitConstraints)
+            NSLayoutConstraint.activate(isPortrait ? portraitConstraints : landscapeConstraints)
+        }
         guard orientationTransitions == 0 else { return }
-        revealKeypadIfLandscape()
+        revealKeypadIfSettled()
     }
 
     override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: coordinator)
         orientationTransitions += 1
-        if size.width < size.height || !didPresentKeypad {
+        if !didPresentKeypad {
             keypad.alpha = 0
             prompt.alpha = 0
-            if size.width < size.height {
-                keypadReady = false
-                didPresentKeypad = false
-            }
         }
         coordinator.animate(alongsideTransition: nil) { _ in
             self.orientationTransitions = max(0, self.orientationTransitions - 1)
-            self.revealKeypadIfLandscape()
+            self.revealKeypadIfSettled()
         }
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        revealKeypadIfLandscape()
+        revealKeypadIfSettled()
     }
 
-    /// Portrait stays in Info.plist for the photo picker, so the first layout can still be portrait.
-    /// The keypad waits until the scene itself is landscape and no rotation is running.
-    private func revealKeypadIfLandscape() {
-        let sceneIsLandscape = view.window?.windowScene?.effectiveGeometry.interfaceOrientation.isLandscape == true
-        guard orientationTransitions == 0, sceneIsLandscape,
-              view.bounds.width > view.bounds.height, keypad.bounds.height > 1 else { return }
+    /// The keypad waits until the view's shape matches the scene's orientation and no rotation is running,
+    /// so a launch that still has to rotate to portrait does not flash the keypad sideways.
+    private func revealKeypadIfSettled() {
+        guard let orientation = view.window?.windowScene?.effectiveGeometry.interfaceOrientation else { return }
+        let shapeMatches = orientation.isLandscape == (view.bounds.width > view.bounds.height)
+        guard orientationTransitions == 0, shapeMatches, keypad.bounds.height > 1 else { return }
         if !keypadReady {
             keypadReady = true
-            keypadDistance = keypad.bounds.height + view.safeAreaInsets.bottom + 28
-            keypad.transform = CGAffineTransform(translationX: 0, y: keypadDistance)
+            for key in keys {
+                key.alpha = 0
+                key.transform = CGAffineTransform(translationX: 0, y: 60).scaledBy(x: 0.5, y: 0.5)
+            }
+            prompt.transform = CGAffineTransform(translationX: 0, y: -24)
         }
         keypad.alpha = 1
-        prompt.alpha = 1
         presentKeypad()
     }
 
     private func presentKeypad() {
         guard keypadReady, !didPresentKeypad else { return }
         didPresentKeypad = true
-        UIView.animate(withDuration: 0.55, delay: 0.02, usingSpringWithDamping: 0.84, initialSpringVelocity: 0.45,
-                       options: [.allowUserInteraction, .curveEaseOut]) {
-            self.keypad.transform = .identity
+        UIView.animate(withDuration: 0.6, delay: 0, usingSpringWithDamping: 0.8, initialSpringVelocity: 0.4,
+                       options: [.allowUserInteraction]) {
+            self.prompt.alpha = 1
+            self.prompt.transform = .identity
+        }
+        // Keys rise one after another, row by row, each with a small overshoot.
+        for (index, key) in keys.enumerated() {
+            UIView.animate(withDuration: 0.65, delay: 0.08 + Double(index) * 0.045, usingSpringWithDamping: 0.62,
+                           initialSpringVelocity: 0.9, options: [.allowUserInteraction]) {
+                key.alpha = 1
+                key.transform = .identity
+            }
+        }
+        for (index, dot) in dots.enumerated() {
+            dot.transform = CGAffineTransform(scaleX: 0.1, y: 0.1)
+            UIView.animate(withDuration: 0.5, delay: 0.15 + Double(index) * 0.07, usingSpringWithDamping: 0.5,
+                           initialSpringVelocity: 0.8, options: [.allowUserInteraction]) { dot.transform = .identity }
         }
     }
 
     private func buildKeypad() {
-        let rows = [
-            ["1", "2", "3"],
-            ["4", "5", "6"],
-            ["7", "8", "9"],
-            ["", "0", "delete"]
-        ]
+        let rows = [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], ["", "0", ""]]
         keypad.axis = .vertical
-        keypad.spacing = 10
+        keypad.spacing = 20
         keypad.alignment = .center
         for row in rows {
             let line = UIStackView()
             line.axis = .horizontal
-            line.spacing = 12
+            line.spacing = 24
+            keyLines.append(line)
             for item in row {
+                let view: UIView
                 if item.isEmpty {
-                    let spacer = UIView()
-                    spacer.translatesAutoresizingMaskIntoConstraints = false
-                    spacer.widthAnchor.constraint(equalToConstant: 84).isActive = true
-                    spacer.heightAnchor.constraint(equalToConstant: 50).isActive = true
-                    line.addArrangedSubview(spacer)
-                } else if item == "delete" {
-                    line.addArrangedSubview(key(symbol: "delete.left") { [weak self] in self?.deleteDigit() })
+                    view = UIView()
+                    view.translatesAutoresizingMaskIntoConstraints = false
                 } else {
-                    line.addArrangedSubview(key(title: item) { [weak self] in self?.append(item) })
+                    view = PINKeyButton.make(title: item) { [weak self] in self?.append(item) }
+                    keys.append(view)
                 }
+                keySizeConstraints.append(view.widthAnchor.constraint(equalToConstant: 88))
+                keySizeConstraints.append(view.heightAnchor.constraint(equalToConstant: 88))
+                line.addArrangedSubview(view)
             }
             keypad.addArrangedSubview(line)
         }
-    }
-
-    private func key(title: String? = nil, symbol: String? = nil, action: @escaping () -> Void) -> UIButton {
-        var configuration = UIButton.Configuration.glass()
-        configuration.title = title
-        configuration.image = symbol.flatMap { UIImage(systemName: $0) }
-        configuration.cornerStyle = .capsule
-        configuration.baseForegroundColor = .white
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = .monospacedDigitSystemFont(ofSize: 24, weight: .medium)
-            return outgoing
-        }
-        let button = UIButton(configuration: configuration, primaryAction: UIAction { _ in
-            ButtonHaptics.shared.play()
-            action()
-        })
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.widthAnchor.constraint(equalToConstant: 84).isActive = true
-        button.heightAnchor.constraint(equalToConstant: 50).isActive = true
-        return button
+        trailingKey.addAction(UIAction { [weak self] _ in self?.trailingTapped() }, for: .touchUpInside)
+        keys.append(trailingKey)
+        keySizeConstraints.append(trailingKey.widthAnchor.constraint(equalToConstant: 88))
+        keySizeConstraints.append(trailingKey.heightAnchor.constraint(equalToConstant: 88))
+        NSLayoutConstraint.activate(keySizeConstraints)
     }
 
     private func append(_ digit: String) {
@@ -231,7 +238,7 @@ final class LibraryPasswordController: UIViewController {
         throttleTimer?.invalidate()
         throttleTimer = nil
         guard let until = access.retryDate() else {
-            titleLabel.text = "Введите пароль"
+            titleLabel.text = "Введите код-пароль"
             return
         }
         let seconds = Int(ceil(until.timeIntervalSinceNow))
@@ -243,6 +250,15 @@ final class LibraryPasswordController: UIViewController {
         }
     }
 
+    /// Like the iOS passcode screen: Cancel while nothing is typed, Delete once there are digits.
+    private func trailingTapped() {
+        if entry.isEmpty {
+            if allowsCancel { finish(user: nil) }
+        } else {
+            deleteDigit()
+        }
+    }
+
     private func deleteDigit() {
         guard !didFinish, !isRejecting, !entry.isEmpty else { return }
         entry.removeLast()
@@ -250,6 +266,7 @@ final class LibraryPasswordController: UIViewController {
     }
 
     private func updateDots() {
+        trailingKey.setText(entry.isEmpty ? (allowsCancel ? "Отменить" : "") : "Удалить")
         for (index, dot) in dots.enumerated() {
             let filled = index < entry.count
             let fill = { dot.backgroundColor = filled ? UIColor.white : .clear }
@@ -272,19 +289,48 @@ final class LibraryPasswordController: UIViewController {
         animation.duration = 0.42
         animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         dotRow.layer.add(animation, forKey: "shake")
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        tintDots(.systemRed)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.42) { [weak self] in
             guard let self, !self.didFinish else { return }
             self.entry = ""
+            self.tintDots(.white)
             self.updateDots()
             self.isRejecting = false
         }
     }
 
+    private func tintDots(_ color: UIColor) {
+        for (index, dot) in dots.enumerated() {
+            dot.layer.borderColor = color.cgColor
+            if index < entry.count { dot.backgroundColor = color }
+        }
+    }
+
+    /// Dots turn green and pop in a wave, then the keys drop away from the bottom row up.
     private func dismissKeypad(user: ProfileID) {
         guard !didFinish else { return }
         didFinish = true
-        UIView.animate(withDuration: 0.34, delay: 0.14, options: [.curveEaseIn]) {
-            self.keypad.transform = CGAffineTransform(translationX: 0, y: self.keypadDistance)
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        tintDots(.systemGreen)
+        for (index, dot) in dots.enumerated() {
+            UIView.animate(withDuration: 0.18, delay: Double(index) * 0.05, options: [.curveEaseOut]) {
+                dot.transform = CGAffineTransform(scaleX: 1.5, y: 1.5)
+            } completion: { _ in
+                UIView.animate(withDuration: 0.3, delay: 0, usingSpringWithDamping: 0.5, initialSpringVelocity: 0.8) {
+                    dot.transform = .identity
+                }
+            }
+        }
+        for (index, key) in keys.reversed().enumerated() {
+            UIView.animate(withDuration: 0.32, delay: 0.12 + Double(index) * 0.025, options: [.curveEaseIn]) {
+                key.alpha = 0
+                key.transform = CGAffineTransform(translationX: 0, y: 80).scaledBy(x: 0.6, y: 0.6)
+            }
+        }
+        UIView.animate(withDuration: 0.3, delay: 0.3, options: [.curveEaseIn]) {
+            self.prompt.alpha = 0
+            self.prompt.transform = CGAffineTransform(translationX: 0, y: -20)
         } completion: { _ in
             self.close(user: user)
         }

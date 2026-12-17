@@ -18,7 +18,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
         allowsPortrait = allowed
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes
         where scene.session.role == .windowApplication {
-            if !allowed {
+            let hostKeepsPortrait = (scene.windows.first?.rootViewController as? ViewController)?.allowsPortraitScreens == true
+            if !allowed && !hostKeepsPortrait {
                 let mask = landscapeMaskAfterPortrait(
                     device: UIDevice.current.orientation,
                     interface: scene.effectiveGeometry.interfaceOrientation
@@ -30,7 +31,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        allowsPortrait ? .allButUpsideDown : .landscape
+        let hostWantsPortrait = (window?.rootViewController as? ViewController)?.allowsPortraitScreens == true
+        return allowsPortrait || hostWantsPortrait ? .allButUpsideDown : .landscape
     }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
