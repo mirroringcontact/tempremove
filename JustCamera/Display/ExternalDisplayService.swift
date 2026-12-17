@@ -21,6 +21,11 @@ final class ExternalDisplayService {
         didSet { surface?.rotationDegrees = cameraRotationDegrees }
     }
 
+    /// Aspect of the phone's preview, so the TV shows the recorded frame only.
+    var recordingViewAspect: CGFloat = 16.0 / 9.0 {
+        didSet { surface?.recordingViewAspect = recordingViewAspect }
+    }
+
     // MARK: Scene
 
     /// The accessory registration made by the camera screen. Its `isEnabled` follows the model.
@@ -47,6 +52,7 @@ final class ExternalDisplayService {
     func connect(_ surface: CameraDisplayView) {
         self.surface = surface
         surface.rotationDegrees = cameraRotationDegrees
+        surface.recordingViewAspect = recordingViewAspect
         frames.setRenderer(surface.displayLayer.sampleBufferRenderer)
         render()
     }

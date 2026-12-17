@@ -84,7 +84,10 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         updateRecordingDim()
         CATransaction.commit()
         let size = videoView.bounds.size
-        if size.width > 1, size.height > 1 { recorder.setViewAspect(size.width / size.height) }
+        if size.width > 1, size.height > 1 {
+            recorder.setViewAspect(size.width / size.height)
+            display.recordingViewAspect = size.width / size.height
+        }
     }
 
     /// Aspect of the recorded picture: 16:9, or 9:16 when the camera frame is turned a quarter.

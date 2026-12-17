@@ -44,6 +44,10 @@ final class CameraDisplayView: UIView {
     private var videoQuarterTurns = 0
     private var itemObservation: NSKeyValueObservation?
     private var sizeObservation: NSKeyValueObservation?
+    /// Aspect of the phone's preview; the recording is the 16:9 frame inside it, and the TV shows just that.
+    var recordingViewAspect: CGFloat = 16.0 / 9.0 {
+        didSet { if oldValue != recordingViewAspect { setNeedsLayout() } }
+    }
     var rotationDegrees: CGFloat = 0 {
         didSet {
             if oldValue != rotationDegrees { setNeedsLayout() }
@@ -80,7 +84,11 @@ final class CameraDisplayView: UIView {
         CATransaction.setDisableActions(true)
         layoutPhoto()
         layoutVideo()
-        displayLayer.bounds = CGRect(x: 0, y: 0, width: size.width * 1.02, height: size.height * 1.02)
+        let swapsAxes = abs(Int((rotationDegrees / 90).rounded())) % 2 == 1
+        let fraction = RecordingFrameSize.visibleFraction(pictureAspect: swapsAxes ? 9.0 / 16.0 : 16.0 / 9.0,
+                                                         viewAspect: recordingViewAspect)
+        let zoom = 1.02 / fraction
+        displayLayer.bounds = CGRect(x: 0, y: 0, width: size.width * zoom, height: size.height * zoom)
         displayLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
         displayLayer.setAffineTransform(CGAffineTransform(rotationAngle: radians))
         CATransaction.commit()
