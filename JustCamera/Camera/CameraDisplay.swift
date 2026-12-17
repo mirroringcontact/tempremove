@@ -42,6 +42,8 @@ final class CameraDisplayView: UIView {
     private var photoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
     private var videoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
     private var videoQuarterTurns = 0
+    private var itemObservation: NSKeyValueObservation?
+    private var sizeObservation: NSKeyValueObservation?
     var rotationDegrees: CGFloat = 0 {
         didSet {
             if oldValue != rotationDegrees { setNeedsLayout() }
@@ -90,6 +92,8 @@ final class CameraDisplayView: UIView {
         photoView.isHidden = false
         photoContainer.isHidden = false
         mediaPlayerLayer.player = nil
+        itemObservation = nil
+        sizeObservation = nil
         mediaPlayerLayer.isHidden = true
         mediaContainer.isHidden = true
         displayLayer.isHidden = true
@@ -107,11 +111,27 @@ final class CameraDisplayView: UIView {
         photoView.isHidden = true
         photoContainer.isHidden = true
         mediaPlayerLayer.player = player
+        observeVideoSize(of: player)
         mediaPlayerLayer.isHidden = false
         mediaContainer.isHidden = false
         displayLayer.isHidden = true
         clipsToBounds = true
         setNeedsLayout()
+    }
+
+    /// The video size is unknown until the item loads; lay out again once it is known.
+    private func observeVideoSize(of player: AVPlayer) {
+        sizeObservation = nil
+        itemObservation = player.observe(\.currentItem, options: [.initial, .new]) { [weak self] player, _ in
+            DispatchQueue.main.async { self?.observeSize(of: player.currentItem) }
+        }
+    }
+
+    private func observeSize(of item: AVPlayerItem?) {
+        setNeedsLayout()
+        sizeObservation = item?.observe(\.presentationSize, options: [.new]) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.setNeedsLayout() }
+        }
     }
 
     func setVideoViewport(_ normalized: CGRect) {
@@ -173,11 +193,14 @@ final class CameraDisplayView: UIView {
         let local = CGRect(origin: .zero, size: stage.size)
         let native = mediaPlayerLayer.player?.currentItem?.presentationSize ?? .zero
         guard native.width > 0, native.height > 0, videoViewport.width > 0, videoViewport.height > 0 else {
-            mediaPlayerLayer.videoGravity = .resizeAspectFill
+            // Size not known yet: keep the layer hidden instead of stretching it.
+            mediaPlayerLayer.opacity = 0
+            mediaPlayerLayer.videoGravity = .resizeAspect
             mediaPlayerLayer.setAffineTransform(.identity)
             mediaPlayerLayer.frame = local
             return
         }
+        mediaPlayerLayer.opacity = 1
         let turns = videoQuarterTurns
         let oriented = turns % 2 == 1 ? CGSize(width: native.height, height: native.width) : native
         mediaPlayerLayer.videoGravity = .resize
@@ -228,6 +251,8 @@ final class CameraDisplayView: UIView {
         photoView.image = nil
         photoView.isHidden = true
         mediaPlayerLayer.player = nil
+        itemObservation = nil
+        sizeObservation = nil
         mediaPlayerLayer.isHidden = true
         mediaContainer.isHidden = true
         displayLayer.isHidden = false
