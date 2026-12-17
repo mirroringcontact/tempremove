@@ -85,8 +85,9 @@ final class CameraDisplayView: UIView {
         layoutPhoto()
         layoutVideo()
         let swapsAxes = abs(Int((rotationDegrees / 90).rounded())) % 2 == 1
-        let fraction = RecordingFrameSize.visibleFraction(pictureAspect: swapsAxes ? 9.0 / 16.0 : 16.0 / 9.0,
-                                                         viewAspect: recordingViewAspect)
+        // Landscape: the TV shows the recorded 16:9 area. Phone upright: the level picture fills the TV, cropped.
+        let fraction = swapsAxes ? 1 : RecordingFrameSize.visibleFraction(pictureAspect: 16.0 / 9.0,
+                                                                          viewAspect: recordingViewAspect)
         let zoom = 1.02 / fraction
         displayLayer.bounds = CGRect(x: 0, y: 0, width: size.width * zoom, height: size.height * zoom)
         displayLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)

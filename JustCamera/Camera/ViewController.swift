@@ -6,10 +6,26 @@ import UIKit
 final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     /// The lock screen is portrait, the library and its viewer may be either way, everything else is landscape.
     var allowsPortraitScreens: Bool { isAppLocked || isLibraryOnly }
-    private var isLibraryOnly: Bool { coordinator?.isLibraryOpen == true && coordinator?.overlays.allSatisfy { $0 is MediaViewerController } == true }
+    /// Alerts keep the shape of the library under them.
+    private var isLibraryOnly: Bool {
+        coordinator?.isLibraryOpen == true && coordinator?.overlays.allSatisfy { $0 is MediaViewerController || $0 is AppAlertController } == true
+    }
+    /// Only the camera is on screen (an alert over it counts too).
+    var showsOnlyCamera: Bool {
+        !isAppLocked && coordinator?.isLibraryOpen != true
+            && coordinator?.overlays.allSatisfy({ $0 is AppAlertController }) != false
+    }
+    /// The camera screen holds one landscape side: turning the phone to the other side flips the screen
+    /// at once (`updateCameraFlip`) instead of the system's spinning rotation.
+    var cameraFlipped = false
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         if isAppLocked { return .portrait }
-        return isLibraryOnly ? .allButUpsideDown : .landscape
+        if isLibraryOnly { return .allButUpsideDown }
+        if showsOnlyCamera, let current = view.window?.windowScene?.effectiveGeometry.interfaceOrientation,
+           current.isLandscape {
+            return current == .landscapeLeft ? .landscapeLeft : .landscapeRight
+        }
+        return .landscape
     }
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
         isAppLocked ? .portrait : .landscapeRight
@@ -49,6 +65,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     var previewRotationObservation: NSKeyValueObservation?
     var lastLandscapeOrientation: AVCaptureVideoOrientation = .landscapeRight
     var lastLandscapePreviewAngle: CGFloat = 0
+    /// Turn of the recorded picture (always landscape); the TV may differ while the phone is upright.
+    var recordingRotationDegrees: CGFloat = 0
 
     var tvRotationObservation: NSKeyValueObservation?
     /// Injected by SceneDelegate before the view loads.
@@ -92,6 +110,19 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         setupCaptureSession()
     }
 
+    /// Turns the whole screen 180° at once when the phone is held on the other landscape side than the
+    /// interface. Only on the camera: the library and editors rotate the usual way.
+    func updateCameraFlip() {
+        let interface = view.window?.windowScene?.effectiveGeometry.interfaceOrientation
+        let flipped = showsOnlyCamera && interface?.isLandscape == true
+            && lastLandscapeOrientation.rawValue != interface?.rawValue
+        guard flipped != cameraFlipped else { return }
+        cameraFlipped = flipped
+        UIView.performWithoutAnimation {
+            view.transform = flipped ? CGAffineTransform(rotationAngle: .pi) : .identity
+        }
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updatePreviewOrientation()
@@ -116,7 +147,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     /// Aspect of the recorded picture: 16:9, or 9:16 when the camera frame is turned a quarter.
     private var recordedPictureAspect: CGFloat {
-        let swapsAxes = abs(Int((display.cameraRotationDegrees / 90).rounded())) % 2 == 1
+        let swapsAxes = abs(Int((recordingRotationDegrees / 90).rounded())) % 2 == 1
         return swapsAxes ? 9.0 / 16.0 : 16.0 / 9.0
     }
 
@@ -132,6 +163,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func refreshInterfaceOrientation() {
+        updateCameraFlip()
         setNeedsUpdateOfSupportedInterfaceOrientations()
         guard let scene = view.window?.windowScene else { return }
         let current = scene.effectiveGeometry.interfaceOrientation

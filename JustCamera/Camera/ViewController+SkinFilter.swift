@@ -49,7 +49,8 @@ extension ViewController {
 
     /// Places the filtered picture exactly where the camera preview is: same size, same quarter turns as the TV picture.
     func layoutSkinFilterLayer() {
-        let radians = display.cameraRotationDegrees * .pi / 180
+        // The preview keeps its turn while the screen is flipped; the recorded picture does not.
+        let radians = (recordingRotationDegrees + (cameraFlipped ? 180 : 0)) * .pi / 180
         let bounds = videoView.bounds
         let size = bounds.applying(CGAffineTransform(rotationAngle: -radians)).standardized.size
         CATransaction.begin()

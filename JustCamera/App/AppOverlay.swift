@@ -26,8 +26,7 @@ struct AppAlertAction {
 }
 
 final class AppAlertController: UIViewController {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
     private let message: String?
     private var actions: [AppAlertAction] = []
     /// Shown above the text, for alerts that need a picture. Set before the alert is shown.
