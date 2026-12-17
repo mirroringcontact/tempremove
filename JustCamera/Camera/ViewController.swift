@@ -202,6 +202,9 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
                 revealed = true
                 self?.isTurningCovered = false
                 self?.turnsInstantly = false
+                // Now landscape: lock the camera to this side.
+                self?.updateCameraFlip()
+                self?.setNeedsUpdateOfSupportedInterfaceOrientations()
                 UIView.animate(withDuration: 0.25, delay: 0.05, options: [.curveEaseIn]) {
                     cover.alpha = 0
                 } completion: { _ in cover.removeFromSuperview() }
@@ -221,10 +224,15 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     /// The turn behind the cover happens at once, without the system's spinning animation.
     override func viewWillTransition(to size: CGSize, with transition: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: transition)
-        guard turnsInstantly else { return }
-        UIView.setAnimationsEnabled(false)
+        let instant = turnsInstantly
+        if instant { UIView.setAnimationsEnabled(false) }
         transition.animate(alongsideTransition: nil) { [weak self] _ in
-            UIView.setAnimationsEnabled(true)
+            if instant { UIView.setAnimationsEnabled(true) }
+            // The camera holds the side the screen has just turned to: the mask asked before the turn
+            // (both landscape sides) must be asked again, or the system spins the camera on the next flip.
+            self?.updateCameraFlip()
+            self?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            guard instant else { return }
             self?.afterInstantTurn?()
             self?.afterInstantTurn = nil
         }
