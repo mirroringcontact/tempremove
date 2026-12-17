@@ -35,7 +35,6 @@ final class RecordingPipeline: @unchecked Sendable {
     private let lock = NSLock()
     private var recordingFlag = false
     private var rotationDegrees: CGFloat = 0
-    private var previewAspect: CGFloat = 16.0 / 9.0
     private var didStartPrewarm = false
     private var failureHandler: (@MainActor (Error) -> Void)?
 
@@ -60,8 +59,6 @@ final class RecordingPipeline: @unchecked Sendable {
     /// Angle between the camera frame and the saved video, in degrees.
     func setRotation(degrees: CGFloat) { lock.withLock { rotationDegrees = degrees } }
 
-    /// Width / height of the on-screen preview; the saved frame keeps this aspect.
-    func setPreviewAspect(_ aspect: CGFloat) { lock.withLock { previewAspect = aspect } }
 
     // MARK: Start and stop
 
@@ -192,15 +189,15 @@ final class RecordingPipeline: @unchecked Sendable {
 
     // MARK: Frames
 
-    private var frameParameters: (radians: CGFloat, aspect: CGFloat) {
-        lock.withLock { (-rotationDegrees * .pi / 180, previewAspect) }
+    private var frameRotation: CGFloat {
+        lock.withLock { -rotationDegrees * .pi / 180 }
     }
 
     /// Call for every camera frame, on the video output queue. writerQueue is held only for short
     /// reads and the append; writer creation and the 4K render happen outside it.
     func appendVideo(_ sampleBuffer: CMSampleBuffer) {
-        let (radians, aspect) = frameParameters
-        prewarmOnce(with: sampleBuffer, previewAspect: aspect, rotationRadians: radians)
+        let radians = frameRotation
+        prewarmOnce(with: sampleBuffer, rotationRadians: radians)
         guard isRecording else { return }
         let presentationTime = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
 
@@ -215,7 +212,7 @@ final class RecordingPipeline: @unchecked Sendable {
             writer = existing
         } else {
             guard let made = RecordingWriter.make(url: snapshot.recording.url, videoBuffer: sampleBuffer,
-                                                  previewAspect: aspect, rotationRadians: radians) else { return }
+                                                  rotationRadians: radians) else { return }
             made.writer.startWriting()
             made.writer.startSession(atSourceTime: presentationTime)
             let installed: Bool = writerQueue.sync {
@@ -303,7 +300,7 @@ final class RecordingPipeline: @unchecked Sendable {
      Поэтому тот же путь (тот же CIContext, те же настройки writer) один раз прогоняется в фоне
      во временный файл на первом кадре камеры: без затемнения и без блокировки кнопки записи.
      */
-    private func prewarmOnce(with sampleBuffer: CMSampleBuffer, previewAspect: CGFloat, rotationRadians: CGFloat) {
+    private func prewarmOnce(with sampleBuffer: CMSampleBuffer, rotationRadians: CGFloat) {
         let shouldStart: Bool = lock.withLock {
             guard !didStartPrewarm else { return false }
             didStartPrewarm = true
@@ -314,7 +311,7 @@ final class RecordingPipeline: @unchecked Sendable {
             guard let source = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("prewarm-" + UUID().uuidString + ".mp4")
             guard let made = RecordingWriter.make(url: url, videoBuffer: sampleBuffer,
-                                                  previewAspect: previewAspect, rotationRadians: rotationRadians) else { return }
+                                                  rotationRadians: rotationRadians) else { return }
             let started = Date()
             made.writer.startWriting()
             made.writer.startSession(atSourceTime: .zero)

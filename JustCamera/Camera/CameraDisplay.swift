@@ -42,12 +42,6 @@ final class CameraDisplayView: UIView {
     private var photoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
     private var videoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
     private var videoQuarterTurns = 0
-    /// Darkens the part of the live picture that is not saved to the recording.
-    private let recordingDim = CAShapeLayer()
-    /// Aspect of the recorded area (the phone's preview); set by the camera screen.
-    var recordingAspect: CGFloat = 16.0 / 9.0 {
-        didSet { if oldValue != recordingAspect { setNeedsLayout() } }
-    }
     private var itemObservation: NSKeyValueObservation?
     private var sizeObservation: NSKeyValueObservation?
     var rotationDegrees: CGFloat = 0 {
@@ -63,9 +57,6 @@ final class CameraDisplayView: UIView {
         displayLayer.masksToBounds = false
         displayLayer.videoGravity = .resizeAspectFill
         layer.addSublayer(displayLayer)
-        recordingDim.fillRule = .evenOdd
-        recordingDim.fillColor = UIColor.black.withAlphaComponent(0.5).cgColor
-        layer.addSublayer(recordingDim)
         mediaPlayerLayer.videoGravity = .resize
         mediaPlayerLayer.backgroundColor = UIColor.black.cgColor
         mediaPlayerLayer.isHidden = true
@@ -92,11 +83,6 @@ final class CameraDisplayView: UIView {
         displayLayer.bounds = CGRect(x: 0, y: 0, width: size.width * 1.02, height: size.height * 1.02)
         displayLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
         displayLayer.setAffineTransform(CGAffineTransform(rotationAngle: radians))
-        recordingDim.frame = bounds
-        let area = Self.recordingArea(in: bounds, rotationDegrees: rotationDegrees, aspect: recordingAspect)
-        let path = UIBezierPath(rect: bounds)
-        path.append(UIBezierPath(rect: area))
-        recordingDim.path = path.cgPath
         CATransaction.commit()
     }
 
@@ -111,7 +97,6 @@ final class CameraDisplayView: UIView {
         mediaPlayerLayer.isHidden = true
         mediaContainer.isHidden = true
         displayLayer.isHidden = true
-        recordingDim.isHidden = true
         clipsToBounds = true
         setNeedsLayout()
     }
@@ -130,7 +115,6 @@ final class CameraDisplayView: UIView {
         mediaPlayerLayer.isHidden = false
         mediaContainer.isHidden = false
         displayLayer.isHidden = true
-        recordingDim.isHidden = true
         clipsToBounds = true
         setNeedsLayout()
     }
@@ -243,22 +227,6 @@ final class CameraDisplayView: UIView {
         mediaPlayerLayer.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(turns) * .pi / 2))
     }
 
-    /// Part of the live picture on the TV that ends up in the recording: the camera frame
-    /// (16:9, rotated) is aspect-filled into the 2% larger layer, then cropped to `aspect`.
-    nonisolated static func recordingArea(in bounds: CGRect, rotationDegrees: CGFloat, aspect: CGFloat) -> CGRect {
-        let swapsAxes = abs(Int((rotationDegrees / 90).rounded())) % 2 == 1
-        let frameAspect: CGFloat = swapsAxes ? 9.0 / 16.0 : 16.0 / 9.0
-        let cover = CGSize(width: bounds.width * 1.02, height: bounds.height * 1.02)
-        var picture = CGSize(width: cover.width, height: cover.width / frameAspect)
-        if picture.height < cover.height { picture = CGSize(width: cover.height * frameAspect, height: cover.height) }
-        let recAspect = max(aspect, 0.01)
-        var area = CGSize(width: picture.width, height: picture.width / recAspect)
-        if area.height > picture.height { area = CGSize(width: picture.height * recAspect, height: picture.height) }
-        let rect = CGRect(x: bounds.midX - area.width / 2, y: bounds.midY - area.height / 2,
-                          width: area.width, height: area.height)
-        return rect.intersection(bounds)
-    }
-
     nonisolated static func sanitizedViewport(_ rect: CGRect) -> CGRect {
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
         let clamped = rect.standardized.intersection(unit)
@@ -288,7 +256,6 @@ final class CameraDisplayView: UIView {
         mediaPlayerLayer.isHidden = true
         mediaContainer.isHidden = true
         displayLayer.isHidden = false
-        recordingDim.isHidden = false
         clipsToBounds = false
         setNeedsLayout()
     }

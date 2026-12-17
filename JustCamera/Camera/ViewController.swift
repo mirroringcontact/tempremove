@@ -78,16 +78,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         previewLayer?.masksToBounds = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        previewLayer?.frame = videoView.bounds.insetBy(
-            dx: -videoView.bounds.width * 0.01,
-            dy: -videoView.bounds.height * 0.01
-        )
+        previewLayer?.frame = videoView.bounds
         CATransaction.commit()
-        let size = videoView.bounds.size
-        guard size.width > 1, size.height > 1 else { return }
-        let aspect = size.width / size.height
-        recorder.setPreviewAspect(aspect)
-        display.recordingAspect = aspect
     }
 
     func refreshInterfaceOrientation() {

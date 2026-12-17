@@ -11,6 +11,14 @@ struct RecordingFrameSize: Equatable {
         self.height = height
     }
 
+    /// The whole camera frame after rotation, no crop: the camera preset is 16:9, so the file is 16:9.
+    init(sourceWidth: Int32, sourceHeight: Int32, rotationRadians: CGFloat) {
+        let swapsAxes = abs(Int((rotationRadians / (.pi / 2)).rounded())) % 2 == 1
+        let width = Int(swapsAxes ? sourceHeight : sourceWidth)
+        let height = Int(swapsAxes ? sourceWidth : sourceHeight)
+        self.init(width: max(2, width & ~1), height: max(2, height & ~1))
+    }
+
     init(sourceWidth: Int32, sourceHeight: Int32, rotationRadians: CGFloat, previewAspect: CGFloat) {
         let swapsAxes = abs(Int((rotationRadians / (.pi / 2)).rounded())) % 2 == 1
         let orientedWidth = CGFloat(swapsAxes ? sourceHeight : sourceWidth)

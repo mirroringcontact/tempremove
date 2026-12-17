@@ -11,14 +11,14 @@ struct RecordingWriter {
     /// Builds the writer for the first frame. Creating it and starting the encoder can take
     /// tens of milliseconds, so callers run it outside the writer queue.
     static func make(url: URL, videoBuffer: CMSampleBuffer,
-                     previewAspect: CGFloat, rotationRadians: CGFloat) -> RecordingWriter? {
+                     rotationRadians: CGFloat) -> RecordingWriter? {
         do {
             let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
 
             guard let format = CMSampleBufferGetFormatDescription(videoBuffer) else { return nil }
             let dimensions = CMVideoFormatDescriptionGetDimensions(format)
             let size = RecordingFrameSize(sourceWidth: dimensions.width, sourceHeight: dimensions.height,
-                                          rotationRadians: rotationRadians, previewAspect: previewAspect)
+                                          rotationRadians: rotationRadians)
 
             let videoSettings: [String: Any] = [
                 AVVideoCodecKey: AVVideoCodecType.h264,

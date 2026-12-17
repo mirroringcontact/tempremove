@@ -84,7 +84,7 @@ extension ViewController {
         if previewLayer == nil {
             let layer = AVCaptureVideoPreviewLayer(session: capture.session)
             layer.backgroundColor = UIColor.black.cgColor
-            layer.videoGravity = .resizeAspectFill
+            layer.videoGravity = .resizeAspect
             previewLayer = layer
         }
         updatePreviewOrientation()
