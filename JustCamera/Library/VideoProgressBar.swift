@@ -1,8 +1,8 @@
 import AVFoundation
 import UIKit
 
-/// A slider that jumps to the finger wherever the track is touched, not only on the thumb,
-/// and follows it while dragging. Reports the scrub through closures: control events of a
+/// A slider that scrubs relative to the finger: a touch anywhere on the bar does not move the
+/// value, only the finger's shift from where it landed does. Reports the scrub through closures: control events of a
 /// slider whose tracking is overridden do not reliably include the touch-up.
 final class ScrubSlider: UISlider {
     var onBegin: (() -> Void)?
@@ -10,11 +10,14 @@ final class ScrubSlider: UISlider {
     /// Called once per touch, however it ends.
     var onEnd: (() -> Void)?
     private var isTouching = false
+    private var startX: CGFloat = 0
+    private var startValue: Float = 0
 
     override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
         isTouching = true
+        startX = touch.location(in: self).x
+        startValue = value
         onBegin?()
-        moveValue(to: touch)
         return true
     }
 
@@ -57,8 +60,9 @@ final class ScrubSlider: UISlider {
     private func moveValue(to touch: UITouch) {
         let track = trackRect(forBounds: bounds)
         guard track.width > 0 else { return }
-        let fraction = min(max((touch.location(in: self).x - track.minX) / track.width, 0), 1)
-        setValue(minimumValue + Float(fraction) * (maximumValue - minimumValue), animated: false)
+        let shift = Float((touch.location(in: self).x - startX) / track.width)
+        let target = startValue + shift * (maximumValue - minimumValue)
+        setValue(min(max(target, minimumValue), maximumValue), animated: false)
         onChange?()
     }
 }

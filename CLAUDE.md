@@ -86,6 +86,9 @@ xcodebuild -project JustCamera.xcodeproj -scheme JustCamera \
   test 2>&1 | xcbeautify --quiet
 ```
 
+Если нужно поставить на iPhone: одна сборка сразу под устройство (`-destination 'id=<UDID>'`), без предварительной
+сборки под симулятор. UDID iPhone брать из `xcrun devicectl list devices`, сборку для проверки кода не дублировать.
+
 Если `xcbeautify` вдруг нет, хвост: `2>&1 | grep -E "error:|warning:|failed|\*\* (BUILD|TEST)" | head -50`.
 
 Камеру, запись, Bluetooth, ТВ и Keychain на устройстве в симуляторе не проверить: такие изменения проверяет
