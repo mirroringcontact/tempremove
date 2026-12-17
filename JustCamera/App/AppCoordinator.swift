@@ -100,6 +100,9 @@ final class AppCoordinator {
         switch state {
         case .unlocked(let profile):
             lastProfile = profile
+            // The code screen still closes for a moment: any turn until the camera is out is instant.
+            host?.instantTurnsUntil = Date().addingTimeInterval(3)
+            if lockController != nil { host?.hidesStatusBarForTurn = true }
         case .locked:
             presentLockIfNeeded()
         }
@@ -120,21 +123,27 @@ final class AppCoordinator {
             for controller in overlays { controller.presentedViewController?.dismiss(animated: false) }
         }
         display.setLocked(true)
+        host.hidesStatusBarForTurn = false
         let password = LibraryPasswordController(access: access)
         password.allowsCancel = false
+        password.closesOnGrant = false
         password.onSubmit = { [weak self] _ in self?.didUnlock() }
         lockController = password
         showOverlay(password, animated: false)
     }
 
     private func didUnlock() {
+        host?.instantTurnsUntil = Date().addingTimeInterval(2)
+        let lock = lockController
         lockController = nil
         host?.revealCameraPreview()
         let keepsScreens = route.showsLibraryContent && profileUnderLock != nil
             && profileUnderLock == access.currentProfile
         profileUnderLock = nil
         if keepsScreens {
+            host?.hidesStatusBarForTurn = false
             display.setLocked(false)
+            if let lock { closeOverlay(lock) }
             host?.refreshInterfaceOrientation()
             return
         }
@@ -148,6 +157,14 @@ final class AppCoordinator {
         host?.endLibraryPlayback()
         host?.resumeCaptureSession()
         host?.becomeFirstResponder()
+        // The code screen goes behind the black cover, the screen turns to landscape, the camera fades in.
+        if let lock {
+            let close: () -> Void = { [weak self] in self?.closeOverlay(lock, animated: false) }
+            if host?.turnToLandscapeCovered(whileCovered: close) != true {
+                host?.hidesStatusBarForTurn = false
+                closeOverlay(lock)
+            }
+        }
         host?.refreshInterfaceOrientation()
     }
 

@@ -5,7 +5,13 @@ import UIKit
 
 final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     /// The lock screen is portrait, the library and its viewer may be either way, everything else is landscape.
-    var allowsPortraitScreens: Bool { isAppLocked || isLibraryOnly }
+    var allowsPortraitScreens: Bool { isLockScreenUp || isLibraryOnly || holdsPortraitUntilCovered }
+    /// The code is accepted (the app is unlocked) a moment before the lock screen closes: until it has,
+    /// the screen stays portrait, or the system spins it under the fading keypad.
+    private var isLockScreenUp: Bool { isAppLocked || coordinator?.lockController != nil }
+    /// A covered turn to landscape has begun but the black cover is not up yet: the screen stays portrait,
+    /// or the system would spin it at once (after unlocking on launch, or closing a portrait library).
+    private var holdsPortraitUntilCovered: Bool { isTurningCovered && !turnsInstantly }
     /// Alerts keep the shape of the library under them.
     private var isLibraryOnly: Bool {
         coordinator?.isLibraryOpen == true && coordinator?.overlays.allSatisfy { $0 is MediaViewerController || $0 is AppAlertController } == true
@@ -20,9 +26,19 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     var cameraFlipped = false
     private var isTurningCovered = false
     private var turnsInstantly = false
+    /// Until this moment every turn of the screen is instant: set when the code is accepted,
+    /// so the system never visibly spins the closing code screen.
+    var instantTurnsUntil: Date?
+    /// The status bar is hidden from the moment the code is accepted until the camera is out:
+    /// otherwise the system visibly spins it while the screen turns to landscape.
+    var hidesStatusBarForTurn = false {
+        didSet { if oldValue != hidesStatusBarForTurn { setNeedsStatusBarAppearanceUpdate() } }
+    }
+    override var prefersStatusBarHidden: Bool { hidesStatusBarForTurn }
+    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .none }
     private var afterInstantTurn: (() -> Void)?
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        if isAppLocked { return .portrait }
+        if isLockScreenUp || holdsPortraitUntilCovered { return .portrait }
         if isLibraryOnly { return .allButUpsideDown }
         if showsOnlyCamera, let current = view.window?.windowScene?.effectiveGeometry.interfaceOrientation,
            current.isLandscape {
@@ -155,6 +171,10 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     }
 
     func updateRecordingDim() {
+        // A standalone layer animates every change by itself; on a turn the dimming must just take its new shape.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
         let bounds = videoView.bounds
         recordingDim.frame = bounds
         recordingDim.fillRule = .evenOdd
@@ -167,7 +187,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     func refreshInterfaceOrientation() {
         updateCameraFlip()
-        setNeedsUpdateOfSupportedInterfaceOrientations()
+        // Asked after a covered turn has started, so the system does not spin the screen before the cover is up.
+        defer { setNeedsUpdateOfSupportedInterfaceOrientations() }
         guard let scene = view.window?.windowScene else { return }
         let current = scene.effectiveGeometry.interfaceOrientation
         if isAppLocked {
@@ -202,6 +223,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
                 revealed = true
                 self?.isTurningCovered = false
                 self?.turnsInstantly = false
+                self?.hidesStatusBarForTurn = false
                 // Now landscape: lock the camera to this side.
                 self?.updateCameraFlip()
                 self?.setNeedsUpdateOfSupportedInterfaceOrientations()
@@ -224,7 +246,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     /// The turn behind the cover happens at once, without the system's spinning animation.
     override func viewWillTransition(to size: CGSize, with transition: UIViewControllerTransitionCoordinator) {
         super.viewWillTransition(to: size, with: transition)
-        let instant = turnsInstantly
+        // The lock screen's own turn to portrait (back from the background in landscape) is instant too.
+        let instant = turnsInstantly || isAppLocked || (instantTurnsUntil.map { Date() < $0 } ?? false)
         if instant { UIView.setAnimationsEnabled(false) }
         transition.animate(alongsideTransition: nil) { [weak self] _ in
             if instant { UIView.setAnimationsEnabled(true) }

@@ -81,6 +81,8 @@ final class VideoLibraryViewController: UIViewController, UICollectionViewDataSo
         collectionView.contentInsetAdjustmentBehavior = .never
         collectionView.automaticallyAdjustsScrollIndicatorInsets = false
         collectionView.showsVerticalScrollIndicator = true
+        // With few items the grid still drags and bounces, like Photos.
+        collectionView.alwaysBounceVertical = true
         collectionView.showsHorizontalScrollIndicator = false
         collectionView.indicatorStyle = .white
         collectionView.translatesAutoresizingMaskIntoConstraints = false
