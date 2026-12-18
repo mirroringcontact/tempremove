@@ -16,6 +16,7 @@ extension MediaViewerController: UIGestureRecognizerDelegate {
         let point = pan.location(in: view)
         // The bars keep their own touches, the scrubber above all.
         if topBar.alpha > 0, topBar.frame.contains(point) { return false }
+        if !bottomBar.isHidden, bottomBar.alpha > 0, bottomBar.frame.contains(point) { return false }
         if !progressBar.isHidden, progressBar.alpha > 0, progressBar.frame.insetBy(dx: -8, dy: -16).contains(point) {
             return false
         }
@@ -32,6 +33,7 @@ extension MediaViewerController: UIGestureRecognizerDelegate {
             UIView.animate(withDuration: 0.15) {
                 self.topBar.alpha = 0
                 self.progressBar.alpha = 0
+                self.bottomBar.alpha = 0
             }
         case .changed:
             let progress = min(max(translation.y / height, 0), 1)
@@ -60,6 +62,7 @@ extension MediaViewerController: UIGestureRecognizerDelegate {
             self.view.backgroundColor = .black
             self.topBar.alpha = self.chromeVisible ? 1 : 0
             self.progressBar.alpha = self.chromeVisible ? 1 : 0
+            self.bottomBar.alpha = self.chromeVisible ? 1 : 0
         } completion: { _ in
             self.isDismissDragging = false
         }

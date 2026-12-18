@@ -1,6 +1,8 @@
 import UIKit
 
 /// The media viewer's top bar. It stays in place while the media under it pages.
+/// Wide screens: back, share, the date and every action in one row. Narrow (portrait), like Photos:
+/// back, the date and "…" only; share, edit and delete go to `MediaViewerBottomBar`, info and rotate to the menu.
 final class MediaViewerTopBar: UIView {
     static let height: CGFloat = 48
 
@@ -15,6 +17,7 @@ final class MediaViewerTopBar: UIView {
     private var compactConstraints: [NSLayoutConstraint] = []
     private var buttonWidths: [NSLayoutConstraint] = []
     private var isCompact: Bool?
+    private var leftGroup = UIView()
     private let dateLabel = UILabel()
     private let timeLabel = UILabel()
 
@@ -47,48 +50,44 @@ final class MediaViewerTopBar: UIView {
         moreButton.showsMenuAsPrimaryAction = true
 
         let left = Self.group([shareButton])
+        leftGroup = left
         let right = Self.group([editButton, infoButton, rotateButton, deleteButton, moreButton])
         let datePill = makeDatePill()
         for item in [backButton, left, datePill, right] { addSubview(item) }
 
         buttonWidths = [shareButton, editButton, infoButton, rotateButton, deleteButton, moreButton]
-            .map { $0.widthAnchor.constraint(equalToConstant: 48) }
+            .map { button in
+                // Below required: the stack view zeroes the width of the buttons hidden in portrait.
+                let width = button.widthAnchor.constraint(equalToConstant: 48)
+                width.priority = UILayoutPriority(999)
+                return width
+            }
         NSLayoutConstraint.activate(buttonWidths + [
             backButton.leadingAnchor.constraint(equalTo: leadingAnchor),
             backButton.widthAnchor.constraint(equalToConstant: Self.height),
             backButton.heightAnchor.constraint(equalToConstant: Self.height),
             left.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 12),
             datePill.centerXAnchor.constraint(equalTo: centerXAnchor),
-            right.trailingAnchor.constraint(equalTo: trailingAnchor)
-        ])
-        // Wide screens: one row with the date in the middle. Narrow (portrait): the buttons take the
-        // first row and the date moves to a second row under them.
-        regularConstraints = [
+            right.trailingAnchor.constraint(equalTo: trailingAnchor),
             backButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             left.centerYAnchor.constraint(equalTo: centerYAnchor),
             right.centerYAnchor.constraint(equalTo: centerYAnchor),
             datePill.centerYAnchor.constraint(equalTo: centerYAnchor),
-            datePill.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 12),
             right.leadingAnchor.constraint(greaterThanOrEqualTo: datePill.trailingAnchor, constant: 12),
             heightAnchor.constraint(equalToConstant: Self.height)
-        ]
-        compactConstraints = [
-            backButton.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.height / 2),
-            left.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.height / 2),
-            right.centerYAnchor.constraint(equalTo: topAnchor, constant: Self.height / 2),
-            datePill.topAnchor.constraint(equalTo: topAnchor, constant: Self.height + 10),
-            right.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 8),
-            heightAnchor.constraint(equalToConstant: Self.height + 10 + Self.height)
-        ]
+        ])
+        regularConstraints = [datePill.leadingAnchor.constraint(greaterThanOrEqualTo: left.trailingAnchor, constant: 12)]
+        compactConstraints = [datePill.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 12)]
     }
 
-    /// Switches between the one-row and the two-row layout. Cheap to call on every layout pass.
+    /// Switches between the full row and the Photos-like narrow row. Cheap to call on every layout pass.
     func setCompact(_ compact: Bool) {
         guard compact != isCompact else { return }
         isCompact = compact
         NSLayoutConstraint.deactivate(compact ? regularConstraints : compactConstraints)
         NSLayoutConstraint.activate(compact ? compactConstraints : regularConstraints)
-        buttonWidths.forEach { $0.constant = compact ? 40 : 48 }
+        leftGroup.isHidden = compact
+        for button in [editButton, infoButton, rotateButton, deleteButton] { button.isHidden = compact }
     }
 
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }

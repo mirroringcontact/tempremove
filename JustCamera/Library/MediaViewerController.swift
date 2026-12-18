@@ -21,7 +21,12 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
                                              options: [.interPageSpacing: 24])
     let topBar = MediaViewerTopBar()
     let progressBar = VideoProgressBar()
+    let bottomBar = MediaViewerBottomBar()
     var chromeVisible = true
+    /// nil until the first layout; true in portrait, where share, edit and delete sit in `bottomBar`.
+    private var barsCompact: Bool?
+    private var progressBottomMargin: NSLayoutConstraint?
+    private var progressAboveBottomBar: NSLayoutConstraint?
     /// Frame of the grid cell for a file, in window coordinates. The swipe-down close shrinks the media into it.
     var sourceFrame: ((URL) -> CGRect?)?
     var isDismissDragging = false
@@ -69,7 +74,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        topBar.setCompact(view.bounds.width < 600)
+        updateBarLayout()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -89,8 +94,10 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
     private func configureBars() {
         topBar.translatesAutoresizingMaskIntoConstraints = false
         progressBar.translatesAutoresizingMaskIntoConstraints = false
+        bottomBar.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(topBar)
         view.addSubview(progressBar)
+        view.addSubview(bottomBar)
         let guide = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
             topBar.topAnchor.constraint(greaterThanOrEqualTo: guide.topAnchor, constant: 8),
@@ -98,15 +105,22 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
             topBar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16),
             progressBar.bottomAnchor.constraint(lessThanOrEqualTo: guide.bottomAnchor, constant: -4),
             progressBar.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 40),
-            progressBar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -40)
+            progressBar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -40),
+            bottomBar.bottomAnchor.constraint(lessThanOrEqualTo: guide.bottomAnchor, constant: -4),
+            bottomBar.leadingAnchor.constraint(equalTo: guide.leadingAnchor, constant: 16),
+            bottomBar.trailingAnchor.constraint(equalTo: guide.trailingAnchor, constant: -16)
         ])
         // Landscape keeps its 20 pt margins; in portrait the safe area pushes the bars clear of the island and home bar.
         let topMargin = topBar.topAnchor.constraint(equalTo: view.topAnchor, constant: 20)
         let bottomMargin = progressBar.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20)
+        let bottomBarMargin = bottomBar.bottomAnchor.constraint(equalTo: view.bottomAnchor, constant: -20)
         topMargin.priority = .defaultHigh
         bottomMargin.priority = .defaultHigh
-        NSLayoutConstraint.activate([topMargin, bottomMargin])
-        topBar.setCompact(view.bounds.width < 600)
+        bottomBarMargin.priority = .defaultHigh
+        NSLayoutConstraint.activate([topMargin, bottomMargin, bottomBarMargin])
+        progressBottomMargin = bottomMargin
+        progressAboveBottomBar = progressBar.bottomAnchor.constraint(equalTo: bottomBar.topAnchor, constant: -12)
+        updateBarLayout()
         topBar.backButton.addAction(UIAction { [weak self] _ in self?.close() }, for: .touchUpInside)
         topBar.shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .touchUpInside)
         topBar.moreButton.menu = moreMenu()
@@ -117,8 +131,33 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
             self?.currentPage?.rotate()
         }, for: .touchUpInside)
         topBar.deleteButton.addAction(UIAction { [weak self] _ in self?.confirmDeletion() }, for: .touchUpInside)
+        bottomBar.shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .touchUpInside)
+        bottomBar.editButton.addAction(UIAction { [weak self] _ in self?.edit() }, for: .touchUpInside)
+        bottomBar.infoButton.addAction(UIAction { [weak self] _ in self?.showInfo() }, for: .touchUpInside)
+        bottomBar.rotateButton.addAction(UIAction { [weak self] _ in
+            ButtonHaptics.shared.play()
+            self?.currentPage?.rotate()
+        }, for: .touchUpInside)
+        bottomBar.deleteButton.addAction(UIAction { [weak self] _ in self?.confirmDeletion() }, for: .touchUpInside)
         progressBar.onPlayPause = { [weak self] in self?.togglePlay() }
         progressBar.onMute = { [weak self] in self?.toggleMute() }
+    }
+
+    /// Portrait: back, date and "…" on top, share / rotate, info, edit / delete at the bottom, the video bar above them.
+    /// Landscape: everything in the top row. Runs on every layout pass, changes only on a switch.
+    private func updateBarLayout() {
+        let compact = view.bounds.width < 600
+        guard compact != barsCompact else { return }
+        barsCompact = compact
+        topBar.setCompact(compact)
+        bottomBar.isHidden = !compact
+        if compact {
+            progressBottomMargin?.isActive = false
+            progressAboveBottomBar?.isActive = true
+        } else {
+            progressAboveBottomBar?.isActive = false
+            progressBottomMargin?.isActive = true
+        }
     }
 
     // MARK: Pages
@@ -242,9 +281,11 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         UIView.animate(withDuration: 0.2) {
             self.topBar.alpha = visible ? 1 : 0
             self.progressBar.alpha = visible ? 1 : 0
+            self.bottomBar.alpha = visible ? 1 : 0
         }
         topBar.isUserInteractionEnabled = visible
         progressBar.isUserInteractionEnabled = visible
+        bottomBar.isUserInteractionEnabled = visible
     }
 
     // MARK: Actions
@@ -295,8 +336,9 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         guard presentedViewController == nil, let page = currentPage else { return }
         ButtonHaptics.shared.play()
         let sheet = UIActivityViewController(activityItems: [page.url], applicationActivities: nil)
-        sheet.popoverPresentationController?.sourceView = topBar.shareButton
-        sheet.popoverPresentationController?.sourceRect = topBar.shareButton.bounds
+        let source = barsCompact == true ? bottomBar.shareButton : topBar.shareButton
+        sheet.popoverPresentationController?.sourceView = source
+        sheet.popoverPresentationController?.sourceRect = source.bounds
         present(sheet, animated: true)
     }
 
