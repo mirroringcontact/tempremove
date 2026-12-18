@@ -140,6 +140,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         UIView.performWithoutAnimation {
             view.transform = flipped ? CGAffineTransform(rotationAngle: .pi) : .identity
         }
+        // The preview angle includes the flip: without this it keeps the old 180° and the picture is upside down.
+        updatePreviewOrientation()
     }
 
     override func viewDidLayoutSubviews() {
