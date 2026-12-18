@@ -13,6 +13,7 @@ final class AppCoordinator {
     var overlays: [UIViewController] = []
     var closingOverlays: Set<ObjectIdentifier> = []
     var libraryController: VideoLibraryViewController?
+    var edgeSwipe: LibraryEdgeSwipe?
     weak var lockController: LibraryPasswordController?
     var isTransitioning = false
 

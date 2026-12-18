@@ -170,6 +170,11 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         return swapsAxes ? 9.0 / 16.0 : 16.0 / 9.0
     }
 
+    /// While the portrait library is swiped away, the dimming would turn the camera under it into thin bars.
+    func setRecordingDimSuppressed(_ suppressed: Bool) {
+        recordingDim.isHidden = suppressed || UserDefaults.standard.bool(forKey: Self.dimHiddenKey)
+    }
+
     func updateRecordingDim() {
         // A standalone layer animates every change by itself; on a turn the dimming must just take its new shape.
         CATransaction.begin()
@@ -203,7 +208,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     /// The camera only exists in landscape, so coming back from portrait turns the screen: a black cover
     /// fades in, `whileCovered` runs, the screen turns at once (no system spin) and the cover fades out.
     /// Returns false, without running `whileCovered`, when the screen is not portrait.
-    func turnToLandscapeCovered(whileCovered: (() -> Void)? = nil) -> Bool {
+    func turnToLandscapeCovered(showingCover: Bool = true, whileCovered: (() -> Void)? = nil) -> Bool {
         guard !isAppLocked, !isTurningCovered, let window = view.window, let scene = window.windowScene,
               scene.effectiveGeometry.interfaceOrientation.isPortrait else { return false }
         isTurningCovered = true
@@ -211,8 +216,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         cover.backgroundColor = .black
         cover.alpha = 0
         cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        window.addSubview(cover)
-        UIView.animate(withDuration: 0.15, delay: 0, options: [.curveEaseOut]) {
+        if showingCover { window.addSubview(cover) }
+        UIView.animate(withDuration: showingCover ? 0.15 : 0, delay: 0, options: [.curveEaseOut]) {
             cover.alpha = 1
         } completion: { [weak self] _ in
             whileCovered?()
