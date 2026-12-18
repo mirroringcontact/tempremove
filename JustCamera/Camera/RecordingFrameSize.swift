@@ -29,6 +29,16 @@ struct RecordingFrameSize: Equatable {
         return min(1, min(picture / view, view / picture))
     }
 
+    /// Phone held upright: the level band the TV shows, in view coordinates. The landscape picture
+    /// fills the view (aspect fill); the band runs along its whole short side and is `pictureAspect`
+    /// times shorter across, so it is a narrow strip along the view's height.
+    static func uprightFrame(in bounds: CGRect, pictureAspect: CGFloat = 16.0 / 9.0) -> CGRect {
+        let aspect = max(pictureAspect, 0.01)
+        let pictureHeight = max(bounds.height, bounds.width / aspect)
+        let width = min(bounds.width, pictureHeight / aspect)
+        return CGRect(x: bounds.midX - width / 2, y: bounds.minY, width: width, height: bounds.height)
+    }
+
     /// The frame, in view coordinates: the biggest rect of `aspect` centred in `bounds`.
     static func frame(in bounds: CGRect, aspect: CGFloat) -> CGRect {
         let aspect = max(aspect, 0.01)

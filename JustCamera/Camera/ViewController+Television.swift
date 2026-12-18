@@ -68,6 +68,7 @@ extension ViewController {
             }
             let degrees = turn(to: captureRotation)
             recordingRotationDegrees = degrees
+            isPhoneUpright = abs(Int(((captureAngle - captureRotation) / 90).rounded())) % 2 == 1
             // The TV keeps the world level however the phone is held, portrait included; the file stays landscape.
             display.cameraRotationDegrees = turn(to: (captureAngle / 90).rounded() * 90)
             recorder.setRotation(degrees: degrees)

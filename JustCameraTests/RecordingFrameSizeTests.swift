@@ -24,4 +24,13 @@ struct RecordingFrameSizeTests {
         let size = RecordingFrameSize(sourceWidth: 1920, sourceHeight: 1080, rotationRadians: 0, viewAspect: 0)
         #expect(size.width >= 2 && size.height >= 2)
     }
+
+    @Test func uprightFrameIsNarrowLevelBand() {
+        // 2.16:1 view: the 16:9 picture is W·9/16 tall, the band is that times 9/16 wide.
+        let bounds = CGRect(x: 0, y: 0, width: 1024, height: 474)
+        let frame = RecordingFrameSize.uprightFrame(in: bounds)
+        #expect(frame.height == 474)
+        #expect(abs(frame.width - 1024 * 81 / 256) < 0.001)
+        #expect(abs(frame.midX - 512) < 0.001)
+    }
 }

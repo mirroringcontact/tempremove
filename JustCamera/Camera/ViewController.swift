@@ -86,6 +86,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     var lastLandscapePreviewAngle: CGFloat = 0
     /// Turn of the recorded picture (always landscape); the TV may differ while the phone is upright.
     var recordingRotationDegrees: CGFloat = 0
+    /// The phone is held upright while the camera stays landscape: the dimming shows the TV's level band.
+    var isPhoneUpright = false
 
     var tvRotationObservation: NSKeyValueObservation?
     /// Injected by SceneDelegate before the view loads.
@@ -186,7 +188,9 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         recordingDim.frame = bounds
         recordingDim.fillRule = .evenOdd
         recordingDim.fillColor = UIColor.black.withAlphaComponent(0.5).cgColor
-        let frame = RecordingFrameSize.frame(in: bounds, aspect: recordedPictureAspect)
+        let frame = isPhoneUpright
+            ? RecordingFrameSize.uprightFrame(in: bounds)
+            : RecordingFrameSize.frame(in: bounds, aspect: recordedPictureAspect)
         let path = UIBezierPath(rect: bounds)
         path.append(UIBezierPath(rect: frame))
         recordingDim.path = path.cgPath
