@@ -12,10 +12,19 @@ struct RecordingFrameSize: Equatable {
         self.height = height
     }
 
-    init(sourceWidth: Int32, sourceHeight: Int32, rotationRadians: CGFloat, viewAspect: CGFloat) {
+    /// `levelBand`: the phone is upright and the frame is turned level, so the file is the widest 16:9
+    /// band across the turned picture, the same one the TV shows.
+    init(sourceWidth: Int32, sourceHeight: Int32, rotationRadians: CGFloat, viewAspect: CGFloat,
+         levelBand: Bool = false) {
         let swapsAxes = abs(Int((rotationRadians / (.pi / 2)).rounded())) % 2 == 1
         let orientedWidth = CGFloat(swapsAxes ? sourceHeight : sourceWidth)
         let orientedHeight = CGFloat(swapsAxes ? sourceWidth : sourceHeight)
+        if levelBand {
+            let width = min(orientedWidth, orientedHeight * 16 / 9)
+            self.width = max(2, Int(width.rounded(.down)) & ~1)
+            self.height = max(2, Int((width * 9 / 16).rounded(.down)) & ~1)
+            return
+        }
         let fraction = Self.visibleFraction(pictureAspect: orientedWidth / max(orientedHeight, 1), viewAspect: viewAspect)
         self.width = max(2, Int((orientedWidth * fraction).rounded(.down)) & ~1)
         self.height = max(2, Int((orientedHeight * fraction).rounded(.down)) & ~1)

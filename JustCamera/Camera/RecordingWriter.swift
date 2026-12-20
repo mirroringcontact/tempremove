@@ -11,14 +11,15 @@ struct RecordingWriter {
     /// Builds the writer for the first frame. Creating it and starting the encoder can take
     /// tens of milliseconds, so callers run it outside the writer queue.
     static func make(url: URL, videoBuffer: CMSampleBuffer,
-                     viewAspect: CGFloat, rotationRadians: CGFloat) -> RecordingWriter? {
+                     viewAspect: CGFloat, rotationRadians: CGFloat, levelBand: Bool) -> RecordingWriter? {
         do {
             let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
 
             guard let format = CMSampleBufferGetFormatDescription(videoBuffer) else { return nil }
             let dimensions = CMVideoFormatDescriptionGetDimensions(format)
             let size = RecordingFrameSize(sourceWidth: dimensions.width, sourceHeight: dimensions.height,
-                                          rotationRadians: rotationRadians, viewAspect: viewAspect)
+                                          rotationRadians: rotationRadians, viewAspect: viewAspect,
+                                          levelBand: levelBand)
 
             let videoSettings: [String: Any] = [
                 AVVideoCodecKey: AVVideoCodecType.h264,
@@ -58,13 +59,17 @@ struct RecordingWriter {
         }
     }
 
-    /// Rotates the camera frame and cuts the centre of it into `destination` at native scale
-    /// (the destination is the part of the picture inside the 16:9 frame). Core Image uses a bottom-left origin.
+    /// Rotates the camera frame and cuts the centre of it into `destination`. `region` is the size, in turned
+    /// camera pixels, of the part to keep (the 16:9 frame or the upright band); it is scaled to fill the
+    /// destination, which matters when the phone turns between landscape and upright mid-recording.
+    /// Without it the frame keeps native scale. Core Image uses a bottom-left origin.
     static func render(_ source: CVPixelBuffer, into destination: CVPixelBuffer,
-                       rotationRadians radians: CGFloat, context: CIContext) {
+                       rotationRadians radians: CGFloat, region: CGSize? = nil, context: CIContext) {
         let target = CGSize(width: CVPixelBufferGetWidth(destination), height: CVPixelBufferGetHeight(destination))
         let image = CIImage(cvPixelBuffer: source)
+        let scale = region.map { max(target.width / max($0.width, 1), target.height / max($0.height, 1)) } ?? 1
         let transform = CGAffineTransform(translationX: target.width / 2, y: target.height / 2)
+            .scaledBy(x: scale, y: scale)
             .rotated(by: radians)
             .translatedBy(x: -image.extent.midX, y: -image.extent.midY)
         let frame = image.transformed(by: transform).cropped(to: CGRect(origin: .zero, size: target))
