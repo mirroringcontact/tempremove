@@ -136,7 +136,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
             ButtonHaptics.shared.play()
             self?.currentPage?.rotate()
         }, for: .touchUpInside)
-        topBar.deleteButton.addAction(UIAction { [weak self] _ in self?.confirmDeletion() }, for: .touchUpInside)
+        topBar.deleteButton.addAction(UIAction { [weak self] _ in self?.confirmDeletion(from: self?.topBar.deleteButton) }, for: .touchUpInside)
         bottomBar.shareButton.addAction(UIAction { [weak self] _ in self?.share() }, for: .touchUpInside)
         bottomBar.editButton.addAction(UIAction { [weak self] _ in self?.edit() }, for: .touchUpInside)
         bottomBar.infoButton.addAction(UIAction { [weak self] _ in self?.showInfo() }, for: .touchUpInside)
@@ -144,7 +144,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
             ButtonHaptics.shared.play()
             self?.currentPage?.rotate()
         }, for: .touchUpInside)
-        bottomBar.deleteButton.addAction(UIAction { [weak self] _ in self?.confirmDeletion() }, for: .touchUpInside)
+        bottomBar.deleteButton.addAction(UIAction { [weak self] _ in self?.confirmDeletion(from: self?.bottomBar.deleteButton) }, for: .touchUpInside)
         progressBar.onPlayPause = { [weak self] in self?.togglePlay() }
         progressBar.onMute = { [weak self] in self?.toggleMute() }
         progressBar.onTVLayout = { [weak self] in self?.toggleTVLayout() }
@@ -360,7 +360,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         guard actionTask == nil, let page = currentPage else { return }
         ButtonHaptics.shared.play()
         let url = page.url
-        showAppOverlay(HiddenAlbumConfirmation.make(fileCount: 1, isVideo: page.isVideo) { [weak self] in
+        showAppOverlay(HiddenAlbumConfirmation.make(fileCount: 1, isVideo: page.isVideo, source: topBar.moreButton) { [weak self] in
             self?.save(toHiddenAlbum: url)
         })
     }
@@ -407,19 +407,21 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         showAppOverlay(editor)
     }
 
-    private func confirmDeletion() {
+    private func confirmDeletion(from source: UIView?) {
         guard actionTask == nil, let page = currentPage else { return }
         ButtonHaptics.shared.play()
         let url = page.url
         // Neighbours are taken now: once the file is gone the library's list no longer has it.
         let after = neighbor(of: url, delta: 1)
         let before = neighbor(of: url, delta: -1)
-        let alert = AppAlertController(title: page.isVideo ? "Удалить видео?" : "Удалить фото?",
-                                       message: "Файл будет удалён из приложения без возможности восстановления.")
+        let alert = AppAlertController(title: nil,
+                                       message: (page.isVideo ? "Это видео" : "Это фото")
+                                           + " будет удалено из приложения без возможности восстановления.")
+        alert.sourceView = source
         alert.addAction(AppAlertAction(title: "Отмена", style: .cancel) { _ in
             ButtonHaptics.shared.play()
         })
-        alert.addAction(AppAlertAction(title: "Удалить", style: .destructive) { [weak self] _ in
+        alert.addAction(AppAlertAction(title: page.isVideo ? "Удалить видео" : "Удалить фото", style: .destructive) { [weak self] _ in
             ButtonHaptics.shared.play()
             self?.delete(url, after: after, before: before)
         })

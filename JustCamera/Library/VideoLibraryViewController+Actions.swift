@@ -13,7 +13,7 @@ extension VideoLibraryViewController {
         ButtonHaptics.shared.play()
         let urls = model.selectedURLs
         let isVideo = urls.count == 1 && videos.first { $0.url == urls[0] }?.isVideo == true
-        showAppOverlay(HiddenAlbumConfirmation.make(fileCount: urls.count, isVideo: isVideo) { [weak self] in
+        showAppOverlay(HiddenAlbumConfirmation.make(fileCount: urls.count, isVideo: isVideo, source: saveButton) { [weak self] in
             self?.saveToHiddenAlbum(urls)
         })
     }
@@ -56,13 +56,13 @@ extension VideoLibraryViewController {
         guard !isPerformingAction, !model.selection.isEmpty else { return }
         ButtonHaptics.shared.play()
         let urls = model.selectedURLs
-        let alert = AppAlertController(title: "Удалить файлы (\(urls.count))?",
-            message: "Выбранные файлы будут удалены из приложения без возможности восстановления.",
-            )
+        let alert = AppAlertController(title: nil,
+            message: "Выбранные файлы (\(urls.count)) будут удалены из приложения без возможности восстановления.")
+        alert.sourceView = deleteButton
         alert.addAction(AppAlertAction(title: "Отмена", style: .cancel) { _ in
             ButtonHaptics.shared.play()
         })
-        alert.addAction(AppAlertAction(title: "Удалить", style: .destructive) { [weak self] _ in
+        alert.addAction(AppAlertAction(title: "Удалить файлы (\(urls.count))", style: .destructive) { [weak self] _ in
             ButtonHaptics.shared.play()
             self?.deleteSelection(urls)
         })

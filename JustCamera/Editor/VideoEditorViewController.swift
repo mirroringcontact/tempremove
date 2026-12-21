@@ -125,7 +125,7 @@ final class VideoEditorViewController: UIViewController {
         done.setTitleColor(.systemYellow, for: .normal)
         done.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
         done.contentHorizontalAlignment = .right
-        done.addAction(UIAction { [weak self] _ in self?.save() }, for: .touchUpInside)
+        done.addAction(UIAction { [weak self] action in self?.save(from: action.sender as? UIView) }, for: .touchUpInside)
 
         let topSpacer = UIView()
         topSpacer.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
@@ -555,12 +555,12 @@ final class VideoEditorViewController: UIViewController {
 
     // MARK: - Saving
 
-    private func save() {
+    private func save(from source: UIView?) {
         guard !isExporting, duration > 0 else { return }
         ButtonHaptics.shared.play()
-        let alert = AppAlertController(title: "Сохранить видео?",
-                                       message: "Сохранить как новое видео или заменить исходное?")
-        alert.addAction(AppAlertAction(title: "Как новое видео", style: .default) { [weak self] _ in
+        let alert = AppAlertController(title: nil, message: "Сохранить как новое видео или заменить исходное?")
+        alert.sourceView = source
+        alert.addAction(AppAlertAction(title: "Сохранить как новое видео", style: .default) { [weak self] _ in
             ButtonHaptics.shared.play()
             self?.performSave(replacingOriginal: false)
         })

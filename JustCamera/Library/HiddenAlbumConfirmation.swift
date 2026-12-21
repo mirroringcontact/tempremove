@@ -1,9 +1,10 @@
 import UIKit
 
-/// Asks before saving to the Photos Hidden album, with a picture of that album.
+/// Asks before saving to the Photos Hidden album.
 @MainActor
 enum HiddenAlbumConfirmation {
-    static func make(fileCount: Int, isVideo: Bool, onSave: @escaping () -> Void) -> AppAlertController {
+    static func make(fileCount: Int, isVideo: Bool, source: UIView?,
+                     onSave: @escaping () -> Void) -> AppAlertController {
         let subject: String
         if fileCount == 1 {
             subject = isVideo ? "это видео" : "это фото"
@@ -11,7 +12,7 @@ enum HiddenAlbumConfirmation {
             subject = "выбранные файлы (\(fileCount))"
         }
         let alert = AppAlertController(title: nil, message: "Хотите сохранить \(subject) в альбом «Скрытые»?")
-        alert.accessoryView = HiddenAlbumRowView()
+        alert.sourceView = source
         alert.addAction(AppAlertAction(title: "Сохранить", style: .default) { _ in
             ButtonHaptics.shared.play()
             onSave()

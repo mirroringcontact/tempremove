@@ -25,12 +25,17 @@ struct AppAlertAction {
     }
 }
 
+/// An alert shown as an app overlay, so locking closes it and the screen orientation rules see it.
+/// Over the library (and the viewer and editors on top of it) it shows the system `UIAlertController`.
+/// Over the camera it draws its own card: the camera turns its view 180° by hand (`updateCameraFlip`),
+/// and a system alert would stay upside down there.
 final class AppAlertController: UIViewController {
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
     private let message: String?
     private var actions: [AppAlertAction] = []
-    /// Shown above the text, for alerts that need a picture. Set before the alert is shown.
-    var accessoryView: UIView?
+    private var isSetUp = false
+    /// The button the user tapped. Over the library the alert then grows out of it as a system action sheet.
+    weak var sourceView: UIView?
 
     init(title: String?, message: String?) {
         self.message = message
@@ -42,8 +47,49 @@ final class AppAlertController: UIViewController {
 
     func addAction(_ action: AppAlertAction) { actions.append(action) }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        guard !isSetUp else { return }
+        isSetUp = true
+        if AppCoordinator.of(self)?.isLibraryOpen == true {
+            view.backgroundColor = .clear
+            // The view enters the window right after this call; present once it is there.
+            DispatchQueue.main.async { [weak self] in self?.presentSystemAlert() }
+        } else {
+            buildCard()
+        }
+    }
+
+    private func presentSystemAlert() {
+        guard viewIfLoaded?.window != nil, presentedViewController == nil else { return }
+        let source = sourceView.flatMap { $0.window != nil && !$0.isHidden ? $0 : nil }
+        let alert = UIAlertController(title: title, message: message,
+                                      preferredStyle: source == nil ? .alert : .actionSheet)
+        if let source {
+            alert.popoverPresentationController?.sourceItem = source
+        }
+        var actions = actions
+        if source != nil, !actions.contains(where: { $0.style == .cancel }) {
+            // A tap outside the sheet runs the cancel action; without one the empty overlay would stay.
+            actions.append(AppAlertAction(title: "Отмена", style: .cancel))
+        }
+        for action in actions {
+            let style: UIAlertAction.Style
+            switch action.style {
+            case .default: style = .default
+            case .cancel: style = .cancel
+            case .destructive: style = .destructive
+            }
+            // UIKit calls the handler after the alert is gone; then the empty overlay goes too.
+            alert.addAction(UIAlertAction(title: action.title, style: style) { [weak self] _ in
+                guard let self else { return }
+                self.closeAppOverlay(animated: false) { action.handler?(action) }
+            })
+        }
+        present(alert, animated: true)
+    }
+
+    private func buildCard() {
         view.backgroundColor = UIColor.black.withAlphaComponent(0.5)
         let card = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterialDark))
         card.layer.cornerRadius = 24
@@ -55,7 +101,6 @@ final class AppAlertController: UIViewController {
         stack.spacing = 16
         stack.translatesAutoresizingMaskIntoConstraints = false
         card.contentView.addSubview(stack)
-        if let accessoryView { stack.addArrangedSubview(accessoryView) }
         for text in [title, message].compactMap({ $0 }) {
             let label = UILabel()
             label.text = text

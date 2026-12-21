@@ -81,7 +81,7 @@ final class PhotoEditorViewController: UIViewController {
         doneButton.setTitleColor(.systemYellow, for: .normal)
         doneButton.titleLabel?.font = .systemFont(ofSize: 17, weight: .semibold)
         doneButton.contentHorizontalAlignment = .right
-        doneButton.addAction(UIAction { [weak self] _ in self?.save() }, for: .touchUpInside)
+        doneButton.addAction(UIAction { [weak self] action in self?.save(from: action.sender as? UIView) }, for: .touchUpInside)
 
         let topSpacer = UIView()
         topSpacer.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
@@ -331,12 +331,12 @@ final class PhotoEditorViewController: UIViewController {
 
     // MARK: - Saving
 
-    private func save() {
+    private func save(from source: UIView?) {
         guard !isSaving, sourceImage != nil else { return }
         ButtonHaptics.shared.play()
-        let alert = AppAlertController(title: "Сохранить фото?",
-                                       message: "Сохранить как новое фото или заменить исходное?")
-        alert.addAction(AppAlertAction(title: "Как новое фото", style: .default) { [weak self] _ in
+        let alert = AppAlertController(title: nil, message: "Сохранить как новое фото или заменить исходное?")
+        alert.sourceView = source
+        alert.addAction(AppAlertAction(title: "Сохранить как новое фото", style: .default) { [weak self] _ in
             ButtonHaptics.shared.play()
             self?.performSave(replacingOriginal: false)
         })
