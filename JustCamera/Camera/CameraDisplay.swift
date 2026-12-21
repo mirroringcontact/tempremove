@@ -37,10 +37,9 @@ final class CameraDisplayView: UIView {
     /// Clips the library photo to the 16:9 stage, like `mediaContainer` does for video.
     private let photoContainer = UIView()
     private let mediaPlayerLayer = AVPlayerLayer()
-    /// Clips library video to the 16:9 stage so cropped fill never spills outside it.
+    /// Window in the corner that holds library video over the live camera.
     private let mediaContainer = CALayer()
     private var photoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
-    private var videoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
     private var videoQuarterTurns = 0
     private var itemObservation: NSKeyValueObservation?
     private var sizeObservation: NSKeyValueObservation?
@@ -66,6 +65,11 @@ final class CameraDisplayView: UIView {
         mediaPlayerLayer.isHidden = true
         mediaContainer.masksToBounds = true
         mediaContainer.isHidden = true
+        mediaContainer.cornerRadius = 12
+        mediaContainer.cornerCurve = .continuous
+        mediaContainer.borderWidth = 3
+        mediaContainer.borderColor = UIColor.white.cgColor
+        mediaContainer.backgroundColor = UIColor.black.cgColor
         layer.addSublayer(mediaContainer)
         mediaContainer.addSublayer(mediaPlayerLayer)
         photoContainer.clipsToBounds = true
@@ -123,8 +127,9 @@ final class CameraDisplayView: UIView {
         observeVideoSize(of: player)
         mediaPlayerLayer.isHidden = false
         mediaContainer.isHidden = false
-        displayLayer.isHidden = true
-        clipsToBounds = true
+        // The camera stays full screen; the video is a window over it.
+        displayLayer.isHidden = false
+        clipsToBounds = false
         setNeedsLayout()
     }
 
@@ -141,11 +146,6 @@ final class CameraDisplayView: UIView {
         sizeObservation = item?.observe(\.presentationSize, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { self?.setNeedsLayout() }
         }
-    }
-
-    func setVideoViewport(_ normalized: CGRect) {
-        videoViewport = Self.sanitizedViewport(normalized)
-        setNeedsLayout()
     }
 
     func setVideoRotation(_ quarterTurns: Int) {
@@ -196,43 +196,24 @@ final class CameraDisplayView: UIView {
                       height: viewport.height)
     }
 
+    /// The whole video, turned as on the phone, in a window over the camera. The phone's zoom is not repeated
+    /// there: the window is too small for it to help.
     private func layoutVideo() {
-        let stage = stageRect
-        mediaContainer.frame = stage
-        let local = CGRect(origin: .zero, size: stage.size)
         let native = mediaPlayerLayer.player?.currentItem?.presentationSize ?? .zero
-        guard native.width > 0, native.height > 0, videoViewport.width > 0, videoViewport.height > 0 else {
-            // Size not known yet: keep the layer hidden instead of stretching it.
-            mediaPlayerLayer.opacity = 0
-            mediaPlayerLayer.videoGravity = .resizeAspect
-            mediaPlayerLayer.setAffineTransform(.identity)
-            mediaPlayerLayer.frame = local
-            return
-        }
-        mediaPlayerLayer.opacity = 1
         let turns = videoQuarterTurns
         let oriented = turns % 2 == 1 ? CGSize(width: native.height, height: native.width) : native
+        let window = TVPictureInPicture.frame(videoSize: oriented, in: bounds)
+        // Size not known yet: keep the window hidden instead of showing an empty frame.
+        mediaContainer.opacity = window.isEmpty ? 0 : 1
+        guard !window.isEmpty else { return }
+        mediaContainer.frame = window
         mediaPlayerLayer.videoGravity = .resize
-        // Wider than 16:9: crop the sides symmetrically so the stage is fully
-        // covered with no black bars. Narrower (portrait): keep the whole frame
-        // fitted by height instead of blowing it up to 16:9.
-        let visibleAspect = (oriented.width * videoViewport.width) / max(oriented.height * videoViewport.height, 1)
-        let stageAspect = stage.width / max(stage.height, 1)
-        var fill = videoViewport
-        if visibleAspect > stageAspect {
-            let fraction = stageAspect / visibleAspect
-            fill = CGRect(x: videoViewport.minX + videoViewport.width * (1 - fraction) / 2,
-                          y: videoViewport.minY,
-                          width: videoViewport.width * fraction,
-                          height: videoViewport.height)
-        }
-        let visible = CGSize(width: oriented.width * fill.width,
-                             height: oriented.height * fill.height)
-        let full = Self.frame(for: visible, viewport: fill, in: local)
-        let nativeSize = turns % 2 == 1 ? CGSize(width: full.height, height: full.width) : full.size
-        mediaPlayerLayer.bounds = CGRect(origin: .zero, size: nativeSize)
-        mediaPlayerLayer.position = CGPoint(x: full.midX, y: full.midY)
+        let local = CGRect(origin: .zero, size: window.size)
+        let nativeSize = turns % 2 == 1 ? CGSize(width: local.height, height: local.width) : local.size
         mediaPlayerLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
+        mediaPlayerLayer.setAffineTransform(.identity)
+        mediaPlayerLayer.bounds = CGRect(origin: .zero, size: nativeSize)
+        mediaPlayerLayer.position = CGPoint(x: local.midX, y: local.midY)
         mediaPlayerLayer.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(turns) * .pi / 2))
     }
 

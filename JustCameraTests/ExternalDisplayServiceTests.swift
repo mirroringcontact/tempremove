@@ -12,6 +12,12 @@ struct ExternalDisplayServiceTests {
         #expect(ExternalDisplayContent.sceneEnabled(content: photo, isLibraryOpen: true))
     }
 
+    @Test func cameraStaysBehindVideoButNotPhoto() {
+        #expect(ExternalDisplayContent.camera.showsCamera)
+        #expect(ExternalDisplayContent(media: .video(AVPlayer())).showsCamera)
+        #expect(!ExternalDisplayContent(media: .photo(UIImage())).showsCamera)
+    }
+
     @Test func mediaCompareByIdentity() {
         let player = AVPlayer()
         #expect(ExternalDisplayContent.Media.video(player) == .video(player))

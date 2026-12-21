@@ -28,6 +28,12 @@ struct ExternalDisplayContent: Equatable {
 
     var showsLibraryMedia: Bool { media != .camera }
 
+    /// Live camera frames are on screen: alone, or behind library video in a window.
+    var showsCamera: Bool {
+        if case .photo = media { return false }
+        return true
+    }
+
     /// The TV scene stays connected while it has something to show: the camera when the
     /// library is closed, or library media at any time.
     static func sceneEnabled(content: ExternalDisplayContent, isLibraryOpen: Bool) -> Bool {

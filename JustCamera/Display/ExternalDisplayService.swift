@@ -28,6 +28,9 @@ final class ExternalDisplayService {
 
     // MARK: Scene
 
+    /// A TV (HDMI or AirPlay) is attached, whether or not the app's scene is shown on it now.
+    var isTVAvailable: Bool { registration?.isAvailable ?? false }
+
     /// The accessory registration made by the camera screen. Its `isEnabled` follows the model.
     func attach(_ registration: UISceneAccessoryRegistration?) {
         self.registration = registration
@@ -39,7 +42,7 @@ final class ExternalDisplayService {
         guard locked != isLocked else { return }
         isLocked = locked
         if locked { restoreOverscan() }
-        frames.setPaused(shown.showsLibraryMedia)
+        frames.setPaused(!shown.showsCamera)
         updateRegistration()
         render()
     }
@@ -89,8 +92,7 @@ final class ExternalDisplayService {
         guard !isLocked else { return }
         switch content.media {
         case .photo: surface?.setPhotoViewport(normalized)
-        case .video: surface?.setVideoViewport(normalized)
-        case .camera: break
+        case .video, .camera: break
         }
     }
 
@@ -104,7 +106,7 @@ final class ExternalDisplayService {
     // MARK: Rendering
 
     private func presentLibraryMedia() {
-        frames.setPaused(shown.showsLibraryMedia)
+        frames.setPaused(!shown.showsCamera)
         updateRegistration()
         render()
     }
@@ -124,10 +126,10 @@ final class ExternalDisplayService {
             surface.showPhoto(image)
             surface.setPhotoViewport(content.viewport)
         case .video(let player):
-            useVisibleTVArea(surface)
+            // The camera stays full screen behind the video window, so the TV keeps its usual overscan.
+            restoreOverscan()
             surface.showVideo(player)
             surface.setVideoRotation(content.quarterTurns)
-            surface.setVideoViewport(content.viewport)
         }
     }
 

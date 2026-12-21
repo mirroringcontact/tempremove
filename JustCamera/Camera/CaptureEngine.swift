@@ -225,14 +225,14 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     // MARK: Library playback
 
-    /// Stops the camera (unless recording) and switches audio to playback.
-    func suspendForPlayback(completion: @escaping @MainActor (Error?) -> Void) {
+    /// Stops the camera (unless recording or `keepCamera`, e.g. the TV shows it) and switches audio to playback.
+    func suspendForPlayback(keepCamera: Bool = false, completion: @escaping @MainActor (Error?) -> Void) {
         sessionQueue.async { [self] in
             isPlaybackActive = true
-            let recording = isRecording()
-            didSuspendForPlayback = !recording
+            let keepsRunning = isRecording() || (keepCamera && session.isRunning)
+            didSuspendForPlayback = !keepsRunning
             do {
-                if recording {
+                if keepsRunning {
                     try audio.activate(.playbackWhileRecording)
                 } else {
                     session.stopRunning()

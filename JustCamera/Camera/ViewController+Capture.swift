@@ -67,7 +67,8 @@ extension ViewController {
     }
 
     func beginLibraryPlayback(completion: @escaping (Error?) -> Void) {
-        capture.suspendForPlayback { completion($0) }
+        // With a TV attached the camera keeps running: it stays behind the video there.
+        capture.suspendForPlayback(keepCamera: display.isTVAvailable) { completion($0) }
     }
 
     func endLibraryPlayback() {
