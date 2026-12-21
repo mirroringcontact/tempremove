@@ -54,6 +54,16 @@ struct CropGeometryTests {
         #expect(tiny.maxX == start.maxX && tiny.maxY == start.maxY)
     }
 
+    @Test func freeResizeChangesOneSideIndependently() {
+        let start = CGRect(x: 50, y: 40, width: 100, height: 60)
+        // Drag top-right sideways only: height stays, width follows, still inside media.
+        let wider = CropGeometry.resized(start, corner: 1, translation: CGPoint(x: 10_000, y: 0),
+                                         aspectRatio: nil, in: media)
+        #expect(wider.height == 60 && wider.minY == 40)
+        #expect(wider.width > 100)
+        #expect(media.contains(wider))
+    }
+
     @Test func ratioResizeKeepsAspectAndStaysInside() {
         let start = CGRect(x: 60, y: 30, width: 60, height: 60)
         let result = CropGeometry.resized(start, corner: 3, translation: CGPoint(x: 200, y: 0),

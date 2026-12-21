@@ -73,9 +73,12 @@ final class VideoProgressBar: UIView {
 
     var onPlayPause: (() -> Void)?
     var onMute: (() -> Void)?
+    var onTVLayout: (() -> Void)?
     private let glass = UIVisualEffectView(effect: UIGlassEffect())
     private let playButton = UIButton()
     private let muteButton = UIButton()
+    /// Switches the TV between the video on the whole screen and a window over the camera. Shown only with a TV.
+    private let tvButton = UIButton()
     private let slider = ScrubSlider()
     /// While scrubbing, the time under the finger and the total length take the buttons' places.
     private let currentTimeLabel = VideoProgressBar.timeLabel()
@@ -98,7 +101,7 @@ final class VideoProgressBar: UIView {
         glass.translatesAutoresizingMaskIntoConstraints = false
         addSubview(glass)
 
-        for button in [playButton, muteButton] {
+        for button in [playButton, tvButton, muteButton] {
             var configuration = UIButton.Configuration.plain()
             configuration.baseForegroundColor = .white
             configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
@@ -107,6 +110,8 @@ final class VideoProgressBar: UIView {
         }
         playButton.addAction(UIAction { [weak self] _ in self?.onPlayPause?() }, for: .touchUpInside)
         muteButton.addAction(UIAction { [weak self] _ in self?.onMute?() }, for: .touchUpInside)
+        tvButton.addAction(UIAction { [weak self] _ in self?.onTVLayout?() }, for: .touchUpInside)
+        tvButton.isHidden = true
 
         slider.minimumTrackTintColor = .white
         slider.maximumTrackTintColor = UIColor.white.withAlphaComponent(0.3)
@@ -116,7 +121,7 @@ final class VideoProgressBar: UIView {
         slider.onChange = { [weak self] in self?.scrubChanged() }
         slider.onEnd = { [weak self] in self?.scrubEnded() }
 
-        let stack = UIStackView(arrangedSubviews: [playButton, slider, muteButton])
+        let stack = UIStackView(arrangedSubviews: [playButton, slider, tvButton, muteButton])
         stack.axis = .horizontal
         stack.alignment = .center
         stack.spacing = 16
@@ -133,7 +138,8 @@ final class VideoProgressBar: UIView {
             stack.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor, constant: 12),
             stack.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor, constant: -12),
             playButton.widthAnchor.constraint(equalToConstant: 44),
-            muteButton.widthAnchor.constraint(equalToConstant: 44)
+            muteButton.widthAnchor.constraint(equalToConstant: 44),
+            tvButton.widthAnchor.constraint(equalToConstant: 44)
         ])
         // Over the buttons, not in the stack: the slider keeps its width under the finger.
         // Times grow toward the slider. The total time is right-aligned and inset to the
@@ -185,6 +191,13 @@ final class VideoProgressBar: UIView {
         muteButton.accessibilityLabel = muted ? "Включить звук" : "Выключить звук"
     }
 
+    /// `fullScreen`: how the TV shows the video now; the button offers the other way.
+    func setTVLayout(available: Bool, fullScreen: Bool) {
+        tvButton.isHidden = !available
+        tvButton.configuration?.image = UIImage(systemName: fullScreen ? "pip.enter" : "pip.exit")
+        tvButton.accessibilityLabel = fullScreen ? "Видео на ТВ в окне" : "Видео на ТВ на весь экран"
+    }
+
     private func showPlaying(_ playing: Bool) {
         playButton.configuration?.image = UIImage(systemName: playing ? "pause.fill" : "play.fill")
         playButton.accessibilityLabel = playing ? "Пауза" : "Воспроизвести"
@@ -223,6 +236,7 @@ final class VideoProgressBar: UIView {
         UIView.animate(withDuration: 0.15) {
             self.playButton.alpha = visible ? 0 : 1
             self.muteButton.alpha = visible ? 0 : 1
+            self.tvButton.alpha = visible ? 0 : 1
             self.currentTimeLabel.alpha = visible ? 1 : 0
             self.totalTimeLabel.alpha = visible ? 1 : 0
         }

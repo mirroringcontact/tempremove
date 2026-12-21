@@ -72,6 +72,12 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         installDismissGesture()
     }
 
+    /// Reading `isTVAvailable` here makes UIKit run this again when a TV is attached or detached.
+    override func updateProperties() {
+        super.updateProperties()
+        progressBar.setTVLayout(available: display.isTVAvailable, fullScreen: display.isVideoFullScreen)
+    }
+
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         updateBarLayout()
@@ -141,6 +147,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         bottomBar.deleteButton.addAction(UIAction { [weak self] _ in self?.confirmDeletion() }, for: .touchUpInside)
         progressBar.onPlayPause = { [weak self] in self?.togglePlay() }
         progressBar.onMute = { [weak self] in self?.toggleMute() }
+        progressBar.onTVLayout = { [weak self] in self?.toggleTVLayout() }
     }
 
     /// Portrait: back, date and "…" on top, share / rotate, info, edit / delete at the bottom, the video bar above them.
@@ -205,6 +212,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         topBar.show(date: page.date)
         progressBar.isHidden = !page.isVideo
         progressBar.bind(to: page.player)
+        setNeedsUpdateProperties()
         page.display = display
         guard page.isVideo else { return }
         withPlayback { [weak self, weak page] in
@@ -274,6 +282,12 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
         isMuted.toggle()
         currentPage?.player?.isMuted = isMuted
         progressBar.setMuted(isMuted)
+    }
+
+    private func toggleTVLayout() {
+        ButtonHaptics.shared.play()
+        display.setVideoFullScreen(!display.isVideoFullScreen)
+        setNeedsUpdateProperties()
     }
 
     private func setChrome(visible: Bool) {

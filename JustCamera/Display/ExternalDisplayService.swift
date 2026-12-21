@@ -12,6 +12,9 @@ final class ExternalDisplayService {
     /// While the lock screen is up the TV shows the camera; `content` is kept for after unlock.
     private var isLocked = false
     private var shown: ExternalDisplayContent { isLocked ? .camera : content }
+    /// Library video fills the TV instead of sitting in a window over the camera. Kept between videos.
+    private(set) var isVideoFullScreen = false
+    private var showsCamera: Bool { shown.showsCamera(videoFullScreen: isVideoFullScreen) }
     private var registration: UISceneAccessoryRegistration?
     private weak var surface: CameraDisplayView?
     private var savedOverscan: UIScreen.OverscanCompensation?
@@ -42,7 +45,7 @@ final class ExternalDisplayService {
         guard locked != isLocked else { return }
         isLocked = locked
         if locked { restoreOverscan() }
-        frames.setPaused(!shown.showsCamera)
+        frames.setPaused(!showsCamera)
         updateRegistration()
         render()
     }
@@ -86,13 +89,21 @@ final class ExternalDisplayService {
         presentLibraryMedia()
     }
 
+    func setVideoFullScreen(_ fullScreen: Bool) {
+        guard fullScreen != isVideoFullScreen else { return }
+        isVideoFullScreen = fullScreen
+        guard case .video = content.media else { return }
+        presentLibraryMedia()
+    }
+
     func updateViewport(_ normalized: CGRect) {
         guard content.showsLibraryMedia else { return }
         content.viewport = normalized
         guard !isLocked else { return }
         switch content.media {
         case .photo: surface?.setPhotoViewport(normalized)
-        case .video, .camera: break
+        case .video: surface?.setVideoViewport(normalized)
+        case .camera: break
         }
     }
 
@@ -106,7 +117,7 @@ final class ExternalDisplayService {
     // MARK: Rendering
 
     private func presentLibraryMedia() {
-        frames.setPaused(!shown.showsCamera)
+        frames.setPaused(!showsCamera)
         updateRegistration()
         render()
     }
@@ -126,10 +137,15 @@ final class ExternalDisplayService {
             surface.showPhoto(image)
             surface.setPhotoViewport(content.viewport)
         case .video(let player):
-            // The camera stays full screen behind the video window, so the TV keeps its usual overscan.
-            restoreOverscan()
-            surface.showVideo(player)
+            if isVideoFullScreen {
+                useVisibleTVArea(surface)
+            } else {
+                // The camera stays full screen behind the video window, so the TV keeps its usual overscan.
+                restoreOverscan()
+            }
+            surface.showVideo(player, fullScreen: isVideoFullScreen)
             surface.setVideoRotation(content.quarterTurns)
+            surface.setVideoViewport(content.viewport)
         }
     }
 

@@ -12,10 +12,22 @@ struct ExternalDisplayServiceTests {
         #expect(ExternalDisplayContent.sceneEnabled(content: photo, isLibraryOpen: true))
     }
 
-    @Test func cameraStaysBehindVideoButNotPhoto() {
-        #expect(ExternalDisplayContent.camera.showsCamera)
-        #expect(ExternalDisplayContent(media: .video(AVPlayer())).showsCamera)
-        #expect(!ExternalDisplayContent(media: .photo(UIImage())).showsCamera)
+    @Test func cameraStaysBehindWindowedVideoOnly() {
+        let video = ExternalDisplayContent(media: .video(AVPlayer()))
+        #expect(ExternalDisplayContent.camera.showsCamera(videoFullScreen: true))
+        #expect(video.showsCamera(videoFullScreen: false))
+        #expect(!video.showsCamera(videoFullScreen: true))
+        #expect(!ExternalDisplayContent(media: .photo(UIImage())).showsCamera(videoFullScreen: false))
+    }
+
+    @Test func videoLayoutIsKeptBetweenVideos() {
+        let display = ExternalDisplayService()
+        #expect(!display.isVideoFullScreen)
+        display.setVideoFullScreen(true)
+        display.showVideo(AVPlayer())
+        display.showCamera()
+        display.showVideo(AVPlayer())
+        #expect(display.isVideoFullScreen)
     }
 
     @Test func mediaCompareByIdentity() {

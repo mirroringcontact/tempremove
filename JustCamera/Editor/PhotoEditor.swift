@@ -19,7 +19,7 @@ final class PhotoEditorViewController: UIViewController {
     private let preview = UIView()
     private let imageView = UIImageView()
     private let cropOverlay = CropOverlayView()
-    private let aspectControl = UISegmentedControl(items: ["Оригинал", "Экран", "16:9", "9:16", "1:1", "4:3", "3:4"])
+    private let aspectControl = UISegmentedControl(items: ["Оригинал", "Свободно", "Экран", "16:9", "9:16", "1:1", "4:3", "3:4"])
     private let cropContainer = UIStackView()
     private let rotateContainer = UIStackView()
     private let angleLabel = UILabel()
@@ -104,6 +104,7 @@ final class PhotoEditorViewController: UIViewController {
         view.addSubview(bottomPanel)
 
         aspectControl.selectedSegmentIndex = 0
+        aspectControl.apportionsSegmentWidthsByContent = true
         aspectControl.selectedSegmentTintColor = .white
         aspectControl.setTitleTextAttributes([.foregroundColor: UIColor.black], for: .selected)
         aspectControl.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .normal)
@@ -283,15 +284,17 @@ final class PhotoEditorViewController: UIViewController {
         ButtonHaptics.shared.play()
         guard let image = imageView.image, image.size.height > 0 else { return }
         let screen = view.window?.windowScene?.screen.bounds.size ?? view.bounds.size
-        let ratios: [CGFloat] = [image.size.width / image.size.height,
+        let ratios: [CGFloat?] = [image.size.width / image.size.height, nil,
                                  CropGeometry.screenRatio(screen: screen, matching: image.size), 16.0 / 9.0, 9.0 / 16.0, 1, 4.0 / 3.0, 3.0 / 4.0]
         let index = aspectControl.selectedSegmentIndex
         guard ratios.indices.contains(index) else { return }
         if index == 0 {
             cropOverlay.aspectRatio = ratios[0]
             cropOverlay.setNormalizedCrop(CGRect(x: 0, y: 0, width: 1, height: 1))
+        } else if let ratio = ratios[index] {
+            cropOverlay.setAspectRatioKeepingCenter(ratio)
         } else {
-            cropOverlay.setAspectRatioKeepingCenter(ratios[index])
+            cropOverlay.aspectRatio = nil  // keep the frame, corners now move freely
         }
     }
 

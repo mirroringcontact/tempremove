@@ -38,7 +38,7 @@ final class VideoEditorViewController: UIViewController {
     private let timeLabel = UILabel()
     private let trimControl = TrimControlView()
     private let rangeLabel = UILabel()
-    private let aspectControl = UISegmentedControl(items: ["Оригинал", "Экран", "16:9", "9:16", "1:1", "4:3", "3:4"])
+    private let aspectControl = UISegmentedControl(items: ["Оригинал", "Свободно", "Экран", "16:9", "9:16", "1:1", "4:3", "3:4"])
     private let soundSwitch = UISwitch()
     private let trimContainer = UIStackView()
     private let cropContainer = UIStackView()
@@ -217,6 +217,7 @@ final class VideoEditorViewController: UIViewController {
         trimContainer.addArrangedSubview(rangeLabel)
 
         aspectControl.selectedSegmentIndex = 0
+        aspectControl.apportionsSegmentWidthsByContent = true
         aspectControl.selectedSegmentTintColor = .white
         aspectControl.setTitleTextAttributes([.foregroundColor: UIColor.black], for: .selected)
         aspectControl.setTitleTextAttributes([.foregroundColor: UIColor.white], for: .normal)
@@ -506,8 +507,9 @@ final class VideoEditorViewController: UIViewController {
 
     @objc private func aspectChanged() {
         ButtonHaptics.shared.play()
-        let ratios: [CGFloat] = [
+        let ratios: [CGFloat?] = [
             orientedSize.height > 0 ? orientedSize.width / orientedSize.height : 1,
+            nil, // free-form rectangle
             CropGeometry.screenRatio(screen: screenSize, matching: orientedSize),
             16.0 / 9.0, 9.0 / 16.0, 1, 4.0 / 3.0, 3.0 / 4.0
         ]
@@ -516,8 +518,10 @@ final class VideoEditorViewController: UIViewController {
         if index == 0 {
             cropOverlay.aspectRatio = ratios[0]
             cropOverlay.setNormalizedCrop(CGRect(x: 0, y: 0, width: 1, height: 1))
+        } else if let ratio = ratios[index] {
+            cropOverlay.setAspectRatioKeepingCenter(ratio)
         } else {
-            cropOverlay.setAspectRatioKeepingCenter(ratios[index])
+            cropOverlay.aspectRatio = nil  // keep the frame, corners now move freely
         }
     }
 
