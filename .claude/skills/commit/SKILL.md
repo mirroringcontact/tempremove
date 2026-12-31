@@ -1,8 +1,7 @@
 ---
 name: commit
-description: Проверить сборку и тесты, обновить PROGRESS.md и сделать коммит на русском в master
+description: Проверить сборку и тесты, обновить PROGRESS.md и сделать коммит на русском в master. Только когда владелец попросил закоммитить в текущем сообщении.
 argument-hint: "[что вошло в коммит, необязательно]"
-disable-model-invocation: true
 context: fork
 agent: general-purpose
 background: false
