@@ -18,7 +18,8 @@ final class SkinSmoother: @unchecked Sendable {
     private static let mapScale: CGFloat = 0.25
 
     /// 1 for skin-coloured pixels (YCbCr, BT.601), 0 elsewhere, soft near the limits.
-    private static let skinColor: CIFilter? = {
+    /// Never changed after creation: `process` works on a copy.
+    nonisolated(unsafe) private static let skinColor: CIFilter? = {
         let size = 32
         var data = [Float](repeating: 0, count: size * size * size * 4)
         func ramp(_ v: Float, _ lo: Float, _ hi: Float) -> Float {

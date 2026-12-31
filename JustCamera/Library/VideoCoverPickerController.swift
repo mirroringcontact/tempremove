@@ -9,7 +9,8 @@ final class VideoCoverPickerController: UIViewController {
     private let url: URL
     private let onPick: (UIImage) -> Void
     private let asset: AVURLAsset
-    private let generator: AVAssetImageGenerator
+    /// Used by one `generation` task at a time.
+    nonisolated(unsafe) private let generator: AVAssetImageGenerator
     private let imageView = UIImageView()
     private let slider = ScrubSlider()
     private let timeLabel = UILabel()

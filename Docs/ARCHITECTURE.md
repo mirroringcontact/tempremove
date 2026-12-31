@@ -60,7 +60,7 @@ SceneDelegate ─▶ AppCoordinator ─▶ экраны (камера, меди�
   блокирует вызывающую очередь — звать не с главного.
 - `FileMediaStore` и `EditService` — `Sendable`-классы, не actor: тяжёлую работу запускать в `Task.detached`.
 - Completion-колбэки сервисов приходят на main (`@MainActor` в сигнатуре).
-- Swift 5, `SWIFT_STRICT_CONCURRENCY = minimal`; `@unchecked Sendable` держится на очередях и замках выше.
+- Swift 6; `@unchecked Sendable` и `nonisolated(unsafe)` держатся на очередях и замках выше.
 
 ## Поток данных: запись
 1. Кнопка (или кнопка наушников) → `ViewController.startRecording`.
@@ -130,5 +130,5 @@ Swift Testing в `JustCameraTests/`: геометрия, `AccessSession` и PIN,
 `ExternalDisplayService`. Камеру, Bluetooth, ТВ и Keychain на устройстве проверяет человек.
 
 ## Отложено
-Шаг 10 плана (Swift 6 и локальные Swift-пакеты по модулям) отложен решением владельца (2026-12-10).
-Код остаётся на Swift 5 с `SWIFT_STRICT_CONCURRENCY = minimal`.
+Локальные Swift-пакеты по модулям (часть шага 10 плана) отложены решением владельца (2026-12-10).
+Вторая часть шага, Swift 6, сделана 2027-01-01.

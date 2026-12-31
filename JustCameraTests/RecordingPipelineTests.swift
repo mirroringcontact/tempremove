@@ -24,7 +24,7 @@ struct RecordingPipelineTests {
 
     func record(frames: Int, with pipeline: RecordingPipeline) async throws {
         for index in 0..<frames {
-            let sample = Self.frame(at: index)
+            nonisolated(unsafe) let sample = Self.frame(at: index)
             await Task.detached { pipeline.appendVideo(sample) }.value
             try await Task.sleep(nanoseconds: 5_000_000)
         }

@@ -44,7 +44,7 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
 
     required init?(coder: NSCoder) { fatalError("Use init(item:)") }
 
-    deinit {
+    isolated deinit {
         loadTask?.cancel()
         if let loopObserver { NotificationCenter.default.removeObserver(loopObserver) }
         player?.pause()
@@ -208,9 +208,11 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
         loopObserver = NotificationCenter.default.addObserver(
             forName: AVPlayerItem.didPlayToEndTimeNotification, object: player?.currentItem, queue: .main
         ) { [weak self] _ in
-            guard let player = self?.player else { return }
-            player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { finished in
-                DispatchQueue.main.async { if finished { player.play() } }
+            MainActor.assumeIsolated {
+                guard let player = self?.player else { return }
+                player.seek(to: .zero, toleranceBefore: .zero, toleranceAfter: .zero) { finished in
+                    DispatchQueue.main.async { if finished { player.play() } }
+                }
             }
         }
     }

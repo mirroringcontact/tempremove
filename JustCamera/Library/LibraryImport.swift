@@ -35,6 +35,7 @@ extension VideoLibraryViewController {
         let assets = assetsByIdentifier(results.compactMap(\.assetIdentifier))
         let profile = profile
         let media = media
+        let total = results.count
         importTask = Task { [weak self] in
             var failures = 0
             var firstError: String?
@@ -44,13 +45,13 @@ extension VideoLibraryViewController {
                 let file = index + 1
                 self?.importProgressObservation = nil
                 self?.importFileIndex = file
-                self?.showImportProgress(file: file, total: results.count)
+                self?.showImportProgress(file: file, total: total)
                 let report: @Sendable (Progress) -> Void = { [weak self] progress in
                     DispatchQueue.main.async {
                         guard let self, self.isImporting, self.importFileIndex == file else { return }
                         self.importProgressObservation = progress.observe(\.fractionCompleted, options: [.new]) { [weak self] progress, _ in
                             DispatchQueue.main.async {
-                                self?.showImportProgress(file: file, total: results.count, progress: progress)
+                                self?.showImportProgress(file: file, total: total, progress: progress)
                             }
                         }
                     }
@@ -59,7 +60,8 @@ extension VideoLibraryViewController {
                     if let identifier = result.assetIdentifier, let asset = assets[identifier] {
                         try await media.importAsset(asset, into: profile, reportProgress: report)
                     } else {
-                        try await media.importProvider(result.itemProvider, into: profile, reportProgress: report)
+                        nonisolated(unsafe) let provider = result.itemProvider
+                        try await media.importProvider(provider, into: profile, reportProgress: report)
                     }
                 } catch {
                     failures += 1

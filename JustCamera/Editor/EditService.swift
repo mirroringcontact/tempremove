@@ -61,8 +61,9 @@ final class EditService: Sendable {
         else { throw CocoaError(.fileWriteUnknown) }
         session.videoComposition = videoComposition
         let destination = try media.editingURL(pathExtension: "mp4")
+        let states = session.states(updateInterval: 0.1)
         let progress = Task.detached {
-            for await state in session.states(updateInterval: 0.1) {
+            for await state in states {
                 if case .exporting(let progress) = state {
                     reportProgress(progress.fractionCompleted)
                 }

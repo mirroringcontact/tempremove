@@ -66,7 +66,8 @@ extension MediaViewerController: PHPickerViewControllerDelegate {
                 if let asset {
                     imported = try await media.importAsset(asset, into: profile, reportProgress: report)
                 } else {
-                    imported = try await media.importProvider(result.itemProvider, into: profile, reportProgress: report)
+                    nonisolated(unsafe) let provider = result.itemProvider
+                    imported = try await media.importProvider(provider, into: profile, reportProgress: report)
                 }
                 if !Task.isCancelled {
                     try media.swap(original, for: imported, profile: profile)

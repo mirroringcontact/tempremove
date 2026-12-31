@@ -5,7 +5,8 @@ import UIKit
 /// video is decoded once and not on every launch. Imports make the file ahead, others get it when first shown.
 /// iOS may clear Caches when space runs out; missing thumbnails are made again.
 enum ThumbnailCache {
-    private static let images: NSCache<NSURL, UIImage> = {
+    /// `NSCache` locks itself.
+    nonisolated(unsafe) private static let images: NSCache<NSURL, UIImage> = {
         let cache = NSCache<NSURL, UIImage>()
         cache.totalCostLimit = 200_000_000
         return cache
@@ -60,7 +61,7 @@ enum ThumbnailCache {
     }
 
     private static func firstFrame(of video: URL) async -> UIImage? {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: video))
+        nonisolated(unsafe) let generator = AVAssetImageGenerator(asset: AVURLAsset(url: video))
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: fileDimension, height: fileDimension)
         let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)

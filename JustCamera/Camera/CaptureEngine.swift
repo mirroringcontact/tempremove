@@ -218,7 +218,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
             }
             session.commitConfiguration()
             let applied = currentQuality
-            DispatchQueue.main.async { completion(applied, failure) }
+            DispatchQueue.main.async { [failure] in completion(applied, failure) }
         }
     }
 

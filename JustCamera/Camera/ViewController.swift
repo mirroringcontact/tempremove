@@ -78,7 +78,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     /// Filtered camera picture shown over the plain preview while the skin filter is on.
     let skinFilterLayer = AVSampleBufferDisplayLayer()
     let skinFilterLabel = UILabel()
-    var skinSmoother: SkinSmoother { environment.skinSmoother }
+    nonisolated var skinSmoother: SkinSmoother { environment.skinSmoother }
     /// Invisible button in the top right corner: a long press hides or shows the dimming. Recording and TV do not change.
     private let dimToggleButton = UIButton(type: .custom)
     var previewRotationCoordinator: AVCaptureDevice.RotationCoordinator?
@@ -91,8 +91,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     var isPhoneUpright = false
 
     var tvRotationObservation: NSKeyValueObservation?
-    /// Injected by SceneDelegate before the view loads.
-    var environment: AppEnvironment!
+    /// Injected by SceneDelegate before the view loads and never replaced; the frame queues read its services.
+    nonisolated(unsafe) var environment: AppEnvironment!
     /// Owns navigation; held by SceneDelegate.
     weak var coordinator: AppCoordinator?
     var access: AccessSession { environment.access }
@@ -205,7 +205,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         let current = scene.effectiveGeometry.interfaceOrientation
         if isAppLocked {
             guard !current.isPortrait else { return }
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { @Sendable _ in }
             return
         }
         if isLibraryOnly || isTurningCovered { return }
@@ -230,7 +230,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             whileCovered?()
             guard let self else { return cover.removeFromSuperview() }
             var revealed = false
-            let reveal = { [weak self] in
+            let reveal = { @MainActor [weak self] in
                 guard !revealed else { return }
                 revealed = true
                 self?.isTurningCovered = false
@@ -248,7 +248,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
             setNeedsUpdateOfSupportedInterfaceOrientations()
             let current = scene.effectiveGeometry.interfaceOrientation
             let mask = landscapeMaskAfterPortrait(device: UIDevice.current.orientation, interface: current)
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in DispatchQueue.main.async(execute: reveal) }
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { @Sendable _ in DispatchQueue.main.async(execute: reveal) }
             // If the turn never reports back, the cover still goes away.
             DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: reveal)
         }

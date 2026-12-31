@@ -99,7 +99,7 @@ extension VideoLibraryViewController {
             dragSelectsVideos = !model.selection.contains(videos[index].url)
             updateDragSelection()
             let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-                self?.autoScrollSelection()
+                MainActor.assumeIsolated { self?.autoScrollSelection() }
             }
             autoScrollTimer = timer
             RunLoop.main.add(timer, forMode: .common)

@@ -110,7 +110,7 @@ final class RecordingPipeline: @unchecked Sendable {
             let endTime = lastVideoTime
             lastVideoTime = .invalid
             lastAudioTime = .invalid
-            func finish(_ result: Result<Outcome, Error>) {
+            @Sendable func finish(_ result: Result<Outcome, Error>) {
                 DispatchQueue.main.async { completion(result) }
             }
             guard let writer, writer.writer.status == .writing else {
@@ -320,6 +320,7 @@ final class RecordingPipeline: @unchecked Sendable {
     func appendAudio(_ sampleBuffer: CMSampleBuffer) {
         let format = RecordingAudioFormat(sampleBuffer)
         let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        nonisolated(unsafe) let sampleBuffer = sampleBuffer
         writerQueue.async { [self] in
             guard current != nil, let writer = active, writer.writer.status == .writing,
                   writer.audioInput.isReadyForMoreMediaData else { return }
@@ -357,6 +358,7 @@ final class RecordingPipeline: @unchecked Sendable {
             return true
         }
         guard shouldStart else { return }
+        nonisolated(unsafe) let sampleBuffer = sampleBuffer
         prewarmQueue.async { [self] in
             guard let source = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("prewarm-" + UUID().uuidString + ".mp4")

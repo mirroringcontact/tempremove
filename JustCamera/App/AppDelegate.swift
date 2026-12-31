@@ -24,7 +24,7 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
                     device: UIDevice.current.orientation,
                     interface: scene.effectiveGeometry.interfaceOrientation
                 )
-                scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { _ in }
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { @Sendable _ in }
             }
             scene.windows.forEach { $0.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
         }

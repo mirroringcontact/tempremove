@@ -58,7 +58,7 @@ final class VideoEditorViewController: UIViewController {
 
     required init?(coder: NSCoder) { fatalError("Use init(url:media:edits:)") }
 
-    deinit {
+    isolated deinit {
         exportTask?.cancel()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
     }
@@ -408,13 +408,15 @@ final class VideoEditorViewController: UIViewController {
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 600),
                                                       queue: .main) { [weak self] time in
-            guard let self, self.duration > 0 else { return }
-            let seconds = time.seconds
-            guard seconds.isFinite else { return }
-            self.trimControl.setCurrentTime(seconds)
-            self.timeLabel.text = Self.format(seconds) + " / " + Self.format(self.duration)
-            if seconds >= self.trimEnd - 0.04, self.player.rate != 0 {
-                self.seek(to: self.trimStart)
+            MainActor.assumeIsolated {
+                guard let self, self.duration > 0 else { return }
+                let seconds = time.seconds
+                guard seconds.isFinite else { return }
+                self.trimControl.setCurrentTime(seconds)
+                self.timeLabel.text = Self.format(seconds) + " / " + Self.format(self.duration)
+                if seconds >= self.trimEnd - 0.04, self.player.rate != 0 {
+                    self.seek(to: self.trimStart)
+                }
             }
         }
     }
@@ -459,24 +461,14 @@ final class VideoEditorViewController: UIViewController {
         generator.requestedTimeToleranceAfter = tolerance
         let count = 10
         let times = (0..<count).map { index in
-            NSValue(time: CMTime(seconds: duration * (Double(index) + 0.5) / Double(count), preferredTimescale: 600))
+            CMTime(seconds: duration * (Double(index) + 0.5) / Double(count), preferredTimescale: 600)
         }
-        var images: [Int: UIImage] = [:]
-        var finished = 0
-        let lock = NSLock()
-        generator.generateCGImagesAsynchronously(forTimes: times) { requested, cgImage, _, result, _ in
-            lock.lock()
-            finished += 1
-            if result == .succeeded, let cgImage {
-                let index = min(count - 1, max(0, Int(requested.seconds / max(self.duration, 0.01) * Double(count))))
-                images[index] = UIImage(cgImage: cgImage)
+        Task { [weak self] in
+            var images: [CMTime: UIImage] = [:]
+            for await case .success(let requested, let image, _) in generator.images(for: times) {
+                images[requested] = UIImage(cgImage: image)
             }
-            let done = finished == times.count
-            let ordered = (0..<count).compactMap { images[$0] }
-            lock.unlock()
-            if done {
-                DispatchQueue.main.async { self.trimControl.setThumbnails(ordered) }
-            }
+            self?.trimControl.setThumbnails(times.compactMap { images[$0] })
         }
     }
 

@@ -2,7 +2,8 @@ import AVFoundation
 import CoreImage
 
 /// One `AVAssetWriter` with its inputs, configured the way every recording (and the prewarm) uses it.
-struct RecordingWriter {
+/// Unchecked: `RecordingPipeline` appends and finishes on one queue only.
+struct RecordingWriter: @unchecked Sendable {
     let writer: AVAssetWriter
     let videoInput: AVAssetWriterInput
     let audioInput: AVAssetWriterInput

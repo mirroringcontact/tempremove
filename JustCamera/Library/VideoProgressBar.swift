@@ -159,7 +159,7 @@ final class VideoProgressBar: UIView {
 
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
 
-    deinit {
+    isolated deinit {
         if let timeObserver { player?.removeTimeObserver(timeObserver) }
     }
 
@@ -178,7 +178,7 @@ final class VideoProgressBar: UIView {
             return
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] time in
-            self?.showTime(time)
+            MainActor.assumeIsolated { self?.showTime(time) }
         }
         statusObservation = player.observe(\.timeControlStatus, options: [.initial, .new]) { [weak self] player, _ in
             let playing = player.timeControlStatus != .paused

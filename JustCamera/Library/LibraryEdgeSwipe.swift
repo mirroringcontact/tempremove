@@ -1,6 +1,7 @@
 import UIKit
 
 /// Swipe back from the left edge, like the system pop gesture. Reports finger movement to its owner.
+@MainActor
 final class LibraryEdgeSwipe: NSObject {
     enum Phase { case began, moved(CGFloat), ended(offset: CGFloat, velocity: CGFloat), cancelled }
 

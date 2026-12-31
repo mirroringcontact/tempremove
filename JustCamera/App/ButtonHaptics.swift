@@ -28,19 +28,19 @@ final class ButtonHaptics {
     private func playImpulse() {
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return }
         do {
-            let current: CHHapticEngine
+            nonisolated(unsafe) let current: CHHapticEngine
             if let engine {
                 current = engine
             } else {
                 current = try CHHapticEngine(audioSession: audio.audioSession)
                 current.playsHapticsOnly = true
                 current.isAutoShutdownEnabled = true
-                current.resetHandler = { [weak self] in
+                current.resetHandler = { @Sendable [weak self] in
                     DispatchQueue.main.async { self?.engine = nil }
                 }
                 engine = current
             }
-            current.start { [weak self] error in
+            current.start { @Sendable [weak self] error in
                 DispatchQueue.main.async {
                     guard let self, self.engine === current else { return }
                     do {

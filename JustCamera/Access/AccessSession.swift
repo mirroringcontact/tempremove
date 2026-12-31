@@ -130,8 +130,5 @@ final class AccessObservation {
         cancelAction = nil
     }
 
-    deinit {
-        guard let action = cancelAction else { return }
-        DispatchQueue.main.async { action() }
-    }
+    isolated deinit { cancelAction?() }
 }

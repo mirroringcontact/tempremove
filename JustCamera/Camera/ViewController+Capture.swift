@@ -9,7 +9,7 @@ extension ViewController {
         UIApplication.shared.beginReceivingRemoteControlEvents()
     }
 
-    var capture: CaptureEngine { environment.capture }
+    nonisolated var capture: CaptureEngine { environment.capture }
 
     /// Hands the sample outputs to this controller and starts the camera. Results arrive in `captureStates`.
     func setupCaptureSession() {
@@ -108,7 +108,7 @@ extension ViewController {
         }
     }
 
-    var recorder: RecordingPipeline { environment.recorder }
+    nonisolated var recorder: RecordingPipeline { environment.recorder }
 
     /// Starts a recording owned by the current profile. Refuses while the app is locked.
     @discardableResult
@@ -166,7 +166,7 @@ extension ViewController {
 }
 
 extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
-    func captureOutput(_ output: AVCaptureOutput,
+    nonisolated func captureOutput(_ output: AVCaptureOutput,
                        didOutput sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         guard CMSampleBufferIsValid(sampleBuffer) else { return }
@@ -182,7 +182,7 @@ extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
         }
     }
 
-    func captureOutput(_ output: AVCaptureOutput,
+    nonisolated func captureOutput(_ output: AVCaptureOutput,
                        didDrop sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         guard output === capture.videoOutput, recorder.isRecording else { return }

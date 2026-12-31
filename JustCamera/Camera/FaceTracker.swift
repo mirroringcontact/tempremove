@@ -66,9 +66,10 @@ final class FaceTracker: @unchecked Sendable {
         context.render(image.transformed(by: transform).cropped(to: CGRect(x: 0, y: 0, width: width, height: height)),
                        to: small)
         let sourceExtent = image.extent
+        nonisolated(unsafe) let searched = small
 
         queue.async { [self] in
-            let found = makeMask(from: small, size: CGSize(width: width, height: height),
+            let found = makeMask(from: searched, size: CGSize(width: width, height: height),
                                  toSource: transform.inverted(), sourceExtent: sourceExtent)
             lock.withLock {
                 isBusy = false
