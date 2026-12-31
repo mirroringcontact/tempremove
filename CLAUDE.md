@@ -17,6 +17,7 @@
 ## Структура (всё в `JustCamera/`)
 Подробно (модули, зависимости, потоки, хранение) → `Docs/ARCHITECTURE.md`.
 `Docs/REBUILD.md` (локальный, не в git) — полное описание приложения и настройки для сборки с нуля другой моделью; для обычных задач не читать.
+`Docs/REBUILD2.md` (локальный, не в git) — техническое задание: поведение экранов, тексты, известные проблемы, без устройства кода; тоже читать только по задаче.
 - `App/` — `AppDelegate`, `SceneDelegate`, `AppEnvironment` (сборка сервисов), `AppCoordinator` (+`+Presentation`,
   вся навигация и реакция на блокировку), `AppRoute` (машина Locked → Camera → Library → Viewer → Editor),
   `AppOverlay` (алерты), `ButtonHaptics`, `Logger` (весь отладочный вывод).
