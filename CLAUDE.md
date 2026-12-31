@@ -55,6 +55,7 @@
 - Работать на ветке `master`, новые ветки не создавать.
 - Не коммитить и не пушить, пока об этом не попросили в текущем сообщении. Не делать force-push.
 - Сообщения коммитов всегда писать на русском.
+- Попросили закоммитить → делать по `.claude/skills/commit/SKILL.md` (он же `/commit`).
 - Не реструктурировать код «заодно»: только то, что нужно для задачи.
 - Новые файлы держать до ~300 строк, один основной тип на файл, имя файла = имя типа.
 - Всё, что трогает UI, — на главном потоке. Никаких долгих `queue.sync` с главного потока.
@@ -68,29 +69,10 @@
 `.git/`. `project.pbxproj` читать только при изменении настроек сборки, и точечно через grep.
 
 ## Сборка и тесты
-Сырой вывод `xcodebuild` огромный. Всегда фильтровать.
-Сборка + юнит-тесты одной командой: `scripts/check.sh`. Сборка, установка и запуск на iPhone: `scripts/install.sh`.
-
-Схема `JustCamera`, цели `TestCamera` (приложение), `JustCameraTests`, `JustCameraUITests`.
-Вывод всегда через `xcbeautify --quiet` (установлен): показывает только ошибки, предупреждения и итог.
-
-Сборка (~10 с с кешем):
-```sh
-xcodebuild -project JustCamera.xcodeproj -scheme JustCamera \
-  -destination 'generic/platform=iOS Simulator' build 2>&1 | xcbeautify --quiet
-```
-
-Юнит-тесты (~1 мин; имя симулятора — из `xcrun simctl list devices available | grep iPhone`):
-```sh
-xcodebuild -project JustCamera.xcodeproj -scheme JustCamera \
-  -destination 'platform=iOS Simulator,name=iPhone 17' -only-testing:JustCameraTests \
-  test 2>&1 | xcbeautify --quiet
-```
-
-Если нужно поставить на iPhone: одна сборка сразу под устройство (`-destination 'id=<UDID>'`), без предварительной
-сборки под симулятор. UDID iPhone брать из `xcrun devicectl list devices`, сборку для проверки кода не дублировать.
-
-Если `xcbeautify` вдруг нет, хвост: `2>&1 | grep -E "error:|warning:|failed|\*\* (BUILD|TEST)" | head -50`.
+- Сборка + юнит-тесты (~1 мин): `scripts/check.sh`. Другой симулятор: `SIMULATOR="iPhone 17 Pro" scripts/check.sh`.
+- Сборка, установка и запуск на iPhone: `scripts/install.sh [UDID]`, без предварительной сборки под симулятор.
+- Схема `JustCamera`, цели `TestCamera` (приложение), `JustCameraTests`, `JustCameraUITests`.
+- Если нужен сам `xcodebuild` — только с `2>&1 | xcbeautify --quiet`: сырой вывод огромный.
 
 Камеру, запись, Bluetooth, ТВ и Keychain на устройстве в симуляторе не проверить: такие изменения проверяет
 человек на iPhone (список «проверить на iPhone» — в `PROGRESS.md`).

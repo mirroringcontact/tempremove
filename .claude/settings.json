@@ -27,7 +27,11 @@
       "Read(./**/*.jpg)",
       "Read(./**/*.mov)",
       "Read(./**/*.mp4)",
-      "Read(./**/.DS_Store)"
+      "Read(./**/.DS_Store)",
+      "Bash(git push *--force*)",
+      "Bash(git push -f*)",
+      "Bash(git push * -f*)",
+      "Bash(git push * +*)"
     ]
   },
   "statusLine": {
