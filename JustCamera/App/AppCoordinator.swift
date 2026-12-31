@@ -89,10 +89,6 @@ final class AppCoordinator {
         access.noteEnteredBackground()
     }
     
-    func testFunctionForCommit() {
-        
-    }
-
     func cameraDidAppear() {
         presentLockIfNeeded()
     }
