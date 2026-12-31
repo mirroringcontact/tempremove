@@ -88,6 +88,10 @@ final class AppCoordinator {
         host?.stopRecordingForBackground()
         access.noteEnteredBackground()
     }
+    
+    func testFunctionForCommit() {
+        
+    }
 
     func cameraDidAppear() {
         presentLockIfNeeded()
