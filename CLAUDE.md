@@ -6,7 +6,7 @@
 ## Стек
 - UIKit, storyboard (`Base.lproj/Main.storyboard`), AppDelegate + SceneDelegate.
 - AVFoundation (AVCaptureSession, AVAssetWriter), Core Image, PhotoKit.
-- Swift 5.0, `SWIFT_STRICT_CONCURRENCY = minimal`. Переход на Swift 6 отложен (шаг 10 миграции).
+- Swift 5.0, `SWIFT_STRICT_CONCURRENCY = minimal`.
 - Сервисы с одним владельцем потока, собраны в `AppEnvironment` и передаются экранам явно.
   Очереди: `CaptureEngine.sessionQueue`, `RecordingPipeline.writerQueue` / `prewarmQueue`, очередь `AudioSessionService`.
 - Сторонних зависимостей нет и не добавлять без спроса.
@@ -22,24 +22,29 @@
 - `Access/` — `AccessSession` (профиль, блокировка, автоблокировка, проверка PIN), `ProfileID`,
   `PINCredential`, `PINAttemptPolicy`, `AccessStorage` + `KeychainAccessStorage`.
 - `Audio/` — `AudioSessionService`, единственный владелец `AVAudioSession`.
-- `Camera/` — `CaptureEngine` (`AVCaptureSession`), `CaptureState`, `ZoomLevel`, `CameraPositionStore`, `RecordingPipeline` + `RecordingWriter`,
-  `RecordingFrameSize`; экран камеры `ViewController` (+`+Capture`, `+Television`); `CameraDisplay.swift` — сцена и вид ТВ.
-- `Display/` — `ExternalDisplayService`, `ExternalDisplayContent`, `CameraFrameSink`.
-- `Library/` — хранилище: `MediaStore` (протокол) → `FileMediaStore` (+`+Import`, `+Edits`), `MediaChangeBroadcaster`,
-  `StagingRecovery`, `LibraryModels` (`SavedMedia`), `MediaImage` (миниатюры).
-  Экраны: `VideoLibraryViewController` (+`+Chrome`, `+Selection`, `+Actions`, `+Playback`) и `LibraryGridModel`,
-  `VideoCell`, `MediaViewerController` (+`MediaPageController`, `MediaViewerTopBar`, `VideoProgressBar`), `LibraryPasswordController`,
-  `LibraryImport` + `ImportPhotoPickerHost`.
+- `Camera/` — `CaptureEngine` (`AVCaptureSession`), `CaptureState`, `ZoomLevel`, `CameraPositionStore`; запись: `RecordingPipeline`
+  + `RecordingWriter`, `RecordingFrameSize`, `RecordingAudioFormat`; фильтр кожи: `SkinSmoother` + `FaceTracker` (маска лица);
+  экран камеры `ViewController` (+`+Capture`, `+Television`, `+SkinFilter`); `CameraDisplay.swift` — сцена и вид ТВ.
+- `Display/` — `ExternalDisplayService`, `ExternalDisplayContent`, `CameraFrameSink`, `TVPictureInPicture` (окно видео на ТВ, `TVVideoLayout`).
+- `Library/` — всё о медиатеке:
+  - хранилище: `MediaStore` (протокол) → `FileMediaStore` (+`+Import`, `+Edits`, `+Order` — свой порядок файлов),
+    `MediaChangeBroadcaster`, `StagingRecovery`, `LibraryModels` (`SavedMedia`), `MediaImage` (миниатюры), `CoverStore` (обложки видео);
+  - сетка: `VideoLibraryViewController` (+`+Chrome`, `+Selection`, `+Actions`, `+Playback`), `LibraryGridModel`, `VideoCell`,
+    `LibraryEdgeSwipe` (свайп назад), `VideoCoverPickerController` (выбор обложки);
+  - просмотр: `MediaViewerController` (+`+Dismiss`, `+Replace`), `MediaPageController`, `MediaViewerTopBar`, `MediaViewerBottomBar`,
+    `VideoProgressBar`, `MediaFileInfo` (данные для «Инфо»);
+  - PIN: `LibraryPasswordController` — обёртка над SwiftUI `PINEntryView`, `PINKeypad`, `PINEntryModel`, `PINEntryPrompt`;
+  - импорт и экспорт: `LibraryImport` + `ImportPhotoPickerHost`, `PhotoPickerSupport`, `HiddenAlbumConfirmation`, `UIButton+HiddenAlbumBadge`.
 - `Editor/` — `EditService` (сохранение правок), `PhotoRenderer`, `VideoEditComposition`, `CropGeometry`, `TrimGeometry`;
   экраны `PhotoEditor`, `VideoEditorViewController`, `CropOverlayView`, `AspectRatioStrip`, `TrimControlView`.
 
 Где искать по задаче:
 - камера, разрешения, зум, смена камеры → `Camera/CaptureEngine.swift`
 - запись, writer, прогрев → `Camera/RecordingPipeline.swift`, `RecordingWriter.swift`; кнопки → `Camera/ViewController+Capture.swift`
-- профили, блокировка, PIN → `Access/AccessSession.swift`; реакция UI на блокировку → `App/AppCoordinator.swift`
+- профили, блокировка, проверка PIN → `Access/AccessSession.swift`; вид экрана PIN → `Library/PINEntryView.swift`; реакция UI на блокировку → `App/AppCoordinator.swift`
 - открыть/закрыть экран → `App/AppCoordinator+Presentation.swift` (+ `AppRoute`, если новый маршрут)
 - сохранение, удаление, импорт, экспорт файлов → `Library/FileMediaStore*.swift`
-- сохранение правок → `Editor/EditService.swift`; звук и Bluetooth → `Audio/AudioSessionService.swift`; ТВ → `Display/`
+- сохранение правок → `Editor/EditService.swift`; звук и Bluetooth → `Audio/AudioSessionService.swift`; ТВ → `Display/`, вид ТВ — `Camera/CameraDisplay.swift`
 
 Куда класть новый код:
 - Логика, которой не нужен UIKit-экран, — в сервис нужной папки (или новый сервис там же), экземпляр в `AppEnvironment`,
@@ -52,7 +57,7 @@
   в `JustCameraTests/<Тип>Tests.swift`.
 
 ## Правила
-- Работать на ветке `master`, новые ветки не создавать.
+- Работать на ветке `master`, по коммиту на шаг; новые ветки не создавать.
 - Не коммитить и не пушить, пока об этом не попросили в текущем сообщении. Не делать force-push.
 - Сообщения коммитов всегда писать на русском.
 - Попросили закоммитить → делать по `.claude/skills/commit/SKILL.md` (он же `/commit`).
@@ -60,7 +65,7 @@
 - Новые файлы держать до ~300 строк, один основной тип на файл, имя файла = имя типа.
 - Всё, что трогает UI, — на главном потоке. Никаких долгих `queue.sync` с главного потока.
 - AVCaptureSession меняется только на `sessionQueue`, состояние writer — только на `writerQueue`.
-- Любая операция с файлами медиатеки должна знать свой профиль (см. баг 1 в PROGRESS.md).
+- Любая операция с файлами медиатеки должна знать свой профиль (`ProfileID`).
 - Не писать PIN-коды и другие секреты в документы, логи и сообщения коммитов.
 - Отладочный вывод только под `#if DEBUG`.
 
@@ -80,12 +85,8 @@
 ## Решения владельца (не менять без его просьбы)
 - Кнопка наушников под замком не запускает запись, а только останавливает идущую.
 - Медиатека остаётся в iCloud-бэкапе: `isExcludedFromBackup = false` в `FileMediaStore.protect`.
-
-## Чтение вывода
-Хук обрезает вывод Bash больше ~4 КБ, команду приходится гонять заново. Если ждёшь большой вывод
-(grep по проекту, несколько `sed` в одной команде, `git diff`), сразу бери `ctx_execute` или `Read` с `limit`.
-Для маленьких команд (`git status`, один `sed`, сборка через `xcbeautify`) обычный Bash лучше.
+- Swift 6 (шаг 10 миграции) не делать.
 
 ## Состояние проекта
-Что сделано, что в работе, решения и известные баги → `PROGRESS.md`.
-В начале сессии: прочитать `PROGRESS.md`. В конце: обновить его (коротко).
+Перед работой с кодом прочитать начало `PROGRESS.md` (`limit: 20`): что в работе и известные баги.
+Остальное там (сделанное, проверки на iPhone) — только по задаче. После работы обновить его (коротко).

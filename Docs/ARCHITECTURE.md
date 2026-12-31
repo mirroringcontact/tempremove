@@ -6,7 +6,7 @@
 ## Принцип
 Экраны показывают состояние и отдают команды. Логика живёт в сервисах, у каждого один владелец
 потока. Сервисы собраны в `AppEnvironment` и передаются экранам явно: синглтонов почти нет
-(исключение — `AudioSessionService.shared`, потому что `AVAudioSession` общий на процесс),
+(исключения — `AudioSessionService.shared`, потому что `AVAudioSession` общий на процесс, и `ButtonHaptics.shared`),
 `AppDelegate.cameraController` и `enum VideoLibrary` удалены.
 
 ## Модули
@@ -18,17 +18,18 @@
 | `Access/AccessSession` | состояние `locked` / `unlocked(ProfileID)`, проверка PIN, лимит попыток, автоблокировка через 5 с в фоне | main (хеширование в `Task.detached`) |
 | `Access/KeychainAccessStorage` | хеши PIN и счётчик ошибок в Keychain (за протоколом `AccessStorage`) | вызывающий |
 | `Access/PINCredential`, `PINAttemptPolicy` | PBKDF2-SHA256 с солью; задержки после ошибок | — |
-| `Library/MediaStore` → `FileMediaStore` (+`+Import`, `+Edits`) | папки профилей, список, удаление, staging, импорт из Фото, экспорт в скрытый альбом, правки, поток `MediaChange` | потокобезопасен (`NSLock`), файловая работа на потоке вызывающего — звать не с главного |
+| `Library/MediaStore` → `FileMediaStore` (+`+Import`, `+Edits`, `+Order`), `CoverStore` | папки профилей, список и свой порядок, обложки видео, удаление, staging, импорт из Фото, экспорт в скрытый альбом, правки, поток `MediaChange` | потокобезопасен (`NSLock`), файловая работа на потоке вызывающего — звать не с главного |
 | `Audio/AudioSessionService` | единственный, кто настраивает `AVAudioSession`: режимы `recording` / `playbackWhileRecording` / `playback`, выбор Bluetooth-входа, хаптика во время записи | своя очередь `audio.session.queue` |
 | `Camera/CaptureEngine` | `AVCaptureSession`: разрешения, входы/выходы, качество, зум, смена камеры с откатом, прерывания, `mediaServicesWereReset`, пауза под просмотр; наружу `AsyncStream<CaptureState>` | `sessionQueue` |
 | `Camera/RecordingPipeline` (+`RecordingWriter`) | запись как значение `Recording(url, profile)`; writer, рендер кадра, фоновый прогрев | `writerQueue`, `prewarmQueue`; флаги под `NSLock` |
-| `Display/ExternalDisplayService` | модель `ExternalDisplayContent` для ТВ (камера / фото / видео + вьюпорт + поворот), включение сцены ТВ | main |
+| `Camera/SkinSmoother` + `FaceTracker` | фильтр кожи на кадрах камеры (превью, ТВ, запись); маска лица через Vision | очередь кадров; поиск лица — `camera.face.queue` |
+| `Display/ExternalDisplayService` (+`TVPictureInPicture`) | модель `ExternalDisplayContent` для ТВ (камера / фото / видео + вьюпорт + поворот), включение сцены ТВ | main |
 | `Display/CameraFrameSink` | кадры камеры на ТВ без `sync` с главного | `NSLock` |
 | `Editor/EditService` (+`PhotoRenderer`, `VideoEditComposition`) | сохранение правок: фото в полном разрешении через ImageIO с метаданными, отменяемый экспорт видео | `Task.detached`, отмена через отмену задачи |
-| `Camera/ViewController` (+`+Capture`, `+Television`) | экран камеры: превью, кнопки, приём кадров (`videoOutputQueue`, `audioOutputQueue`) и раздача их в `RecordingPipeline` и `CameraFrameSink` | main + очереди вывода |
+| `Camera/ViewController` (+`+Capture`, `+Television`, `+SkinFilter`) | экран камеры: превью, кнопки, приём кадров (`videoOutputQueue`, `audioOutputQueue`) и раздача их в `RecordingPipeline` и `CameraFrameSink` | main + очереди вывода |
 | `Library/VideoLibraryViewController` (+`+Chrome`, `+Selection`, `+Actions`, `+Playback`) | сетка медиатеки; список и выбор в `LibraryGridModel` (чистая модель с тестами) | main |
-| `Library/MediaViewerController` (+`MediaPageController`, `MediaViewerTopBar`, `VideoProgressBar`) | единый просмотр фото и видео, листание по URL файла, верхняя панель неподвижна | main |
-| `Library/LibraryPasswordController` | экран PIN, проверку делает `AccessSession.submit` | main |
+| `Library/MediaViewerController` (+`+Dismiss`, `+Replace`, `MediaPageController`, `MediaViewerTopBar`, `MediaViewerBottomBar`, `VideoProgressBar`) | единый просмотр фото и видео, листание по URL файла, панели неподвижны | main |
+| `Library/LibraryPasswordController` | экран PIN (обёртка над SwiftUI `PINEntryView`, состояние в `PINEntryModel`), проверку делает `AccessSession.submit` | main |
 | `Editor/PhotoEditor`, `VideoEditorViewController` | редакторы; профиль берут из папки файла (`media.profile(owning:)`) | main |
 
 ## Зависимости
@@ -102,7 +103,8 @@ SceneDelegate ─▶ AppCoordinator ─▶ экраны (камера, меди�
 - `Application Support/RecordingStaging/` — идущие записи и scratch-файлы правок и импорта.
   При запуске `recoverStaging` (из `SceneDelegate`, в фоне): `rec-<profile>-*.mp4`, который воспроизводится,
   переносится в свой профиль, остальное удаляется (`StagingRecovery`).
-- Старая папка `Videos` переносится в профиль владельца; миграция отмечается выполненной только после успеха.
+- `Application Support/Covers/<owner|guest>/<файл>.jpg` — выбранные обложки видео (`CoverStore`);
+  `.order.json` в папке профиля — свой порядок файлов.
 - Защита файлов `completeUnlessOpen`; папки остаются в бэкапе (`isExcludedFromBackup = false`).
 - PIN: только хеши PBKDF2-SHA256 (100 000 итераций, соль) в Keychain,
   `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. Первый запуск засевает хеши прежних кодов; после входа
@@ -112,8 +114,11 @@ SceneDelegate ─▶ AppCoordinator ─▶ экраны (камера, меди�
 Камера регистрирует аксессуарную сцену (`registerSceneAccessory(.externalNonInteractive)`, делегат
 `CameraDisplayDelegate`), которая подключает `CameraDisplayView` к `ExternalDisplayService`.
 Экраны меняют только модель (`showCamera` / `showPhoto` / `showVideo`, вьюпорт, поворот), сцена перерисовывается
-из неё. Включена ли сцена — считается из модели и того, открыта ли медиатека. Кадры камеры идут через
-`CameraFrameSink`, который на паузе, пока на ТВ фото или видео.
+из неё. Включена ли сцена — считается из модели и того, открыта ли медиатека.
+Видео из медиатеки идёт в окне поверх камеры или на весь экран (`TVVideoLayout`: `mini` → `half` → `full`, место окна
+считает `TVPictureInPicture`). Пока ТВ показывает камеру, она не выключается на время просмотра
+(`suspendForPlayback(keepCamera:)`, звук `playbackWhileRecording`). `CameraFrameSink` на паузе, только когда камеры
+на ТВ не видно: фото или видео на весь экран.
 
 ## Тесты
 Swift Testing в `JustCameraTests/`: геометрия, `AccessSession` и PIN, `FileMediaStore` на временной папке,
