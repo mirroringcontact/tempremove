@@ -114,6 +114,6 @@ private struct Shake: GeometryEffect {
 
 #if DEBUG
 #Preview("Ввод") { PINEntryView(model: .preview(entry: "12")) }
-#Preview("Пауза после ошибок") { PINEntryView(model: .preview(retryIn: 95, allowsCancel: false)) }
+#Preview("Пауза после ошибок") { PINEntryView(model: .preview(retryIn: 95)) }
 #Preview("Landscape", traits: .landscapeLeft) { PINEntryView(model: .preview(entry: "123")) }
 #endif

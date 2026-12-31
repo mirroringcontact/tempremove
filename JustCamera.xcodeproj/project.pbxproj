@@ -14,19 +14,11 @@
 			remoteGlobalIDString = E8219C5F2CB6C91E00169DC1;
 			remoteInfo = JustCamera;
 		};
-		E8219C812CB6C91F00169DC1 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = E8219C582CB6C91E00169DC1 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = E8219C5F2CB6C91E00169DC1;
-			remoteInfo = JustCamera;
-		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		E8219C602CB6C91E00169DC1 /* TestCamera.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TestCamera.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E8219C762CB6C91F00169DC1 /* JustCameraTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = JustCameraTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		E8219C802CB6C91F00169DC1 /* JustCameraUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = JustCameraUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -53,11 +45,6 @@
 			path = JustCameraTests;
 			sourceTree = "<group>";
 		};
-		E8219C832CB6C91F00169DC1 /* JustCameraUITests */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = JustCameraUITests;
-			sourceTree = "<group>";
-		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -75,13 +62,6 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		E8219C7D2CB6C91F00169DC1 /* Frameworks */ = {
-			isa = PBXFrameworksBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -90,7 +70,6 @@
 			children = (
 				E8219C622CB6C91E00169DC1 /* JustCamera */,
 				E8219C792CB6C91F00169DC1 /* JustCameraTests */,
-				E8219C832CB6C91F00169DC1 /* JustCameraUITests */,
 				E8219C612CB6C91E00169DC1 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -100,7 +79,6 @@
 			children = (
 				E8219C602CB6C91E00169DC1 /* TestCamera.app */,
 				E8219C762CB6C91F00169DC1 /* JustCameraTests.xctest */,
-				E8219C802CB6C91F00169DC1 /* JustCameraUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -153,29 +131,6 @@
 			productReference = E8219C762CB6C91F00169DC1 /* JustCameraTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		E8219C7F2CB6C91F00169DC1 /* JustCameraUITests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = E8219C912CB6C91F00169DC1 /* Build configuration list for PBXNativeTarget "JustCameraUITests" */;
-			buildPhases = (
-				E8219C7C2CB6C91F00169DC1 /* Sources */,
-				E8219C7D2CB6C91F00169DC1 /* Frameworks */,
-				E8219C7E2CB6C91F00169DC1 /* Resources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				E8219C822CB6C91F00169DC1 /* PBXTargetDependency */,
-			);
-			fileSystemSynchronizedGroups = (
-				E8219C832CB6C91F00169DC1 /* JustCameraUITests */,
-			);
-			name = JustCameraUITests;
-			packageProductDependencies = (
-			);
-			productName = JustCameraUITests;
-			productReference = E8219C802CB6C91F00169DC1 /* JustCameraUITests.xctest */;
-			productType = "com.apple.product-type.bundle.ui-testing";
-		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -190,10 +145,6 @@
 						CreatedOnToolsVersion = 16.0;
 					};
 					E8219C752CB6C91F00169DC1 = {
-						CreatedOnToolsVersion = 16.0;
-						TestTargetID = E8219C5F2CB6C91E00169DC1;
-					};
-					E8219C7F2CB6C91F00169DC1 = {
 						CreatedOnToolsVersion = 16.0;
 						TestTargetID = E8219C5F2CB6C91E00169DC1;
 					};
@@ -215,7 +166,6 @@
 			targets = (
 				E8219C5F2CB6C91E00169DC1 /* TestCamera */,
 				E8219C752CB6C91F00169DC1 /* JustCameraTests */,
-				E8219C7F2CB6C91F00169DC1 /* JustCameraUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -229,13 +179,6 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		E8219C742CB6C91F00169DC1 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		E8219C7E2CB6C91F00169DC1 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -259,13 +202,6 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		E8219C7C2CB6C91F00169DC1 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -273,11 +209,6 @@
 			isa = PBXTargetDependency;
 			target = E8219C5F2CB6C91E00169DC1 /* TestCamera */;
 			targetProxy = E8219C772CB6C91F00169DC1 /* PBXContainerItemProxy */;
-		};
-		E8219C822CB6C91F00169DC1 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = E8219C5F2CB6C91E00169DC1 /* TestCamera */;
-			targetProxy = E8219C812CB6C91F00169DC1 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -517,42 +448,6 @@
 			};
 			name = Release;
 		};
-		E8219C922CB6C91F00169DC1 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 32CU8MGAMB;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.2020apps.camerasample.JustCameraUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_STRICT_CONCURRENCY = minimal;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = JustCamera;
-			};
-			name = Debug;
-		};
-		E8219C932CB6C91F00169DC1 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
-				DEVELOPMENT_TEAM = 32CU8MGAMB;
-				GENERATE_INFOPLIST_FILE = YES;
-				MARKETING_VERSION = 1.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.2020apps.camerasample.JustCameraUITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SWIFT_EMIT_LOC_STRINGS = NO;
-				SWIFT_STRICT_CONCURRENCY = minimal;
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = JustCamera;
-			};
-			name = Release;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -579,15 +474,6 @@
 			buildConfigurations = (
 				E8219C8F2CB6C91F00169DC1 /* Debug */,
 				E8219C902CB6C91F00169DC1 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
-		E8219C912CB6C91F00169DC1 /* Build configuration list for PBXNativeTarget "JustCameraUITests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				E8219C922CB6C91F00169DC1 /* Debug */,
-				E8219C932CB6C91F00169DC1 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

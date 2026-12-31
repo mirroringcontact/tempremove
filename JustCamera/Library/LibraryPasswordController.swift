@@ -1,14 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// Hosts `PINEntryView` as an app overlay. The coordinator shows it on lock and before the library.
+/// Hosts `PINEntryView` as an app overlay. The coordinator shows it on lock. There is no way around the code.
 final class LibraryPasswordController: UIViewController {
+    /// The code is accepted. Closing is left to the coordinator: it hides the code screen behind the cover of the turn to landscape.
     var onSubmit: ((ProfileID) -> Void)?
-    var onCancel: (() -> Void)?
-    /// App entry has no way around the code. The library prompt can still be closed.
-    var allowsCancel = true
-    /// The app lock leaves closing to the coordinator: it hides the code screen behind the cover of the turn to landscape.
-    var closesOnGrant = true
     private let access: AccessSession
     private var model: PINEntryModel?
     private var didFinish = false
@@ -28,9 +24,11 @@ final class LibraryPasswordController: UIViewController {
         overrideUserInterfaceStyle = .dark
         view.backgroundColor = .black
 
-        let model = PINEntryModel(access: access, allowsCancel: allowsCancel)
-        model.onGranted = { [weak self] profile in self?.finish(user: profile) }
-        model.onCancel = { [weak self] in self?.finish(user: nil) }
+        let model = PINEntryModel(access: access)
+        model.onGranted = { [weak self] profile in
+            self?.didFinish = true
+            self?.onSubmit?(profile)
+        }
         self.model = model
 
         let hosting = UIHostingController(rootView: PINEntryView(model: model))
@@ -76,9 +74,8 @@ final class LibraryPasswordController: UIViewController {
         let deadline = revealDeadline ?? Date().addingTimeInterval(1.5)
         revealDeadline = deadline
         let orientation = view.window?.windowScene?.effectiveGeometry.interfaceOrientation
-        // The app lock is portrait only: its keypad never shows sideways while the screen still turns.
-        let shapeMatches = orientation?.isLandscape == (view.bounds.width > view.bounds.height)
-            && (allowsCancel || orientation?.isPortrait == true)
+        // The lock is portrait only: its keypad never shows sideways while the screen still turns.
+        let shapeMatches = orientation?.isPortrait == true && view.bounds.width <= view.bounds.height
         if (orientationTransitions == 0 && shapeMatches) || Date() >= deadline {
             model.isRevealed = true
             return
@@ -88,20 +85,6 @@ final class LibraryPasswordController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
             self?.revealRetryScheduled = false
             self?.revealIfSettled()
-        }
-    }
-
-    private func finish(user: ProfileID?) {
-        guard !didFinish else { return }
-        didFinish = true
-        let submit = onSubmit
-        let cancel = onCancel
-        if let user {
-            submit?(user)
-            guard closesOnGrant else { return }
-        }
-        closeAppOverlay {
-            if user == nil { cancel?() }
         }
     }
 }

@@ -11,18 +11,6 @@ struct LibraryGridModelTests {
         LibraryGridModel().applying(names.map { item($0) }).0
     }
 
-    @Test func neighborsFollowTheFileNotThePosition() {
-        var model = Self.model(["b.jpg", "c.mp4", "d.jpg"])
-        let current = Self.item("c.mp4").url
-        #expect(model.neighbor(of: current, delta: -1)?.url.lastPathComponent == "b.jpg")
-        // A new file arrives at the top while the viewer is open.
-        model = model.applying(["a.jpg", "b.jpg", "c.mp4", "d.jpg"].map { Self.item($0) }).0
-        #expect(model.neighbor(of: current, delta: -1)?.url.lastPathComponent == "b.jpg")
-        #expect(model.neighbor(of: current, delta: 1)?.url.lastPathComponent == "d.jpg")
-        #expect(model.neighbor(of: Self.item("a.jpg").url, delta: -1) == nil)
-        #expect(model.neighbor(of: Self.item("gone.jpg").url, delta: 1) == nil)
-    }
-
     @Test func applyingReportsInsertionsDeletionsAndReloads() {
         let model = Self.model(["a.jpg", "b.jpg", "c.jpg"])
         let (next, update) = model.applying(["x.jpg", "a.jpg", "c.jpg"].map { Self.item($0) },

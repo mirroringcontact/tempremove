@@ -124,7 +124,7 @@ final class PhotoEditorViewController: UIViewController {
 
         let rotate = UIButton(type: .system)
         rotate.setTitle("Повернуть на 90°", for: .normal)
-        rotate.setImage(UIImage(systemName: "rotate.left"), for: .normal)
+        rotate.setImage(UIImage(systemName: "rotate.right"), for: .normal)
         rotate.setTitleColor(.white, for: .normal)
         rotate.addAction(UIAction { [weak self] _ in self?.rotateByQuarter() }, for: .touchUpInside)
         angleLabel.text = "Сейчас: 0°"
@@ -162,7 +162,7 @@ final class PhotoEditorViewController: UIViewController {
         toolbar.translatesAutoresizingMaskIntoConstraints = false
         bottomPanel.addSubview(toolbar)
         toolbarButtons[.crop] = toolbarButton(mode: .crop, title: "Кадр", symbol: "crop")
-        toolbarButtons[.rotate] = toolbarButton(mode: .rotate, title: "Поворот", symbol: "rotate.left")
+        toolbarButtons[.rotate] = toolbarButton(mode: .rotate, title: "Поворот", symbol: "rotate.right")
         for arrangedMode in [Mode.crop, .rotate] {
             if let button = toolbarButtons[arrangedMode] { toolbar.addArrangedSubview(button) }
         }
@@ -259,7 +259,7 @@ final class PhotoEditorViewController: UIViewController {
 
     private func showCurrentImage() {
         guard let sourceImage else { return }
-        imageView.image = Self.rotated(sourceImage, quarters: quarterTurns)
+        imageView.image = MediaImage.rotated(sourceImage, quarterTurns: quarterTurns)
         if let image = imageView.image {
             cropOverlay.aspectRatio = image.size.height > 0 ? image.size.width / image.size.height : nil
         }
@@ -298,32 +298,6 @@ final class PhotoEditorViewController: UIViewController {
             cropOverlay.setAspectRatioKeepingCenter(ratio)
         } else {
             cropOverlay.aspectRatio = nil  // keep the frame, corners now move freely
-        }
-    }
-
-    private static func rotated(_ image: UIImage, quarters: Int) -> UIImage {
-        let turns = ((quarters % 4) + 4) % 4
-        guard turns != 0 else { return image }
-        let swaps = turns % 2 == 1
-        let size = CGSize(width: swaps ? image.size.height : image.size.width,
-                          height: swaps ? image.size.width : image.size.height)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = image.scale
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: size, format: format).image { context in
-            let cg = context.cgContext
-            switch turns {
-            case 1:
-                cg.translateBy(x: size.width, y: 0)
-                cg.rotate(by: .pi / 2)
-            case 2:
-                cg.translateBy(x: size.width, y: size.height)
-                cg.rotate(by: .pi)
-            default:
-                cg.translateBy(x: 0, y: size.height)
-                cg.rotate(by: -.pi / 2)
-            }
-            image.draw(in: CGRect(origin: .zero, size: image.size))
         }
     }
 

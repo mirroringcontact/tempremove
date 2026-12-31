@@ -153,7 +153,7 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
 
     private func showContent() {
         if let sourceImage {
-            imageView.image = isVideo ? sourceImage : Self.rotated(sourceImage, quarters: quarterTurns)
+            imageView.image = isVideo ? sourceImage : MediaImage.rotated(sourceImage, quarterTurns: quarterTurns)
         }
         laidOutViewport = .zero
         view.setNeedsLayout()
@@ -313,31 +313,5 @@ final class MediaPageController: UIViewController, UIScrollViewDelegate {
             width: intersection.width / content.frame.width,
             height: intersection.height / content.frame.height
         ))
-    }
-
-    private static func rotated(_ image: UIImage, quarters: Int) -> UIImage {
-        let turns = ((quarters % 4) + 4) % 4
-        guard turns != 0 else { return image }
-        let swaps = turns % 2 == 1
-        let size = CGSize(width: swaps ? image.size.height : image.size.width,
-                          height: swaps ? image.size.width : image.size.height)
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = image.scale
-        format.opaque = true
-        return UIGraphicsImageRenderer(size: size, format: format).image { context in
-            let cg = context.cgContext
-            switch turns {
-            case 1:
-                cg.translateBy(x: size.width, y: 0)
-                cg.rotate(by: .pi / 2)
-            case 2:
-                cg.translateBy(x: size.width, y: size.height)
-                cg.rotate(by: .pi)
-            default:
-                cg.translateBy(x: 0, y: size.height)
-                cg.rotate(by: -.pi / 2)
-            }
-            image.draw(in: CGRect(origin: .zero, size: image.size))
-        }
     }
 }

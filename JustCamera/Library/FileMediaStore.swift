@@ -8,7 +8,6 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
     let root: URL
     let fileManager = FileManager.default
     let broadcaster = MediaChangeBroadcaster()
-    private let lock = NSLock()
     let orderLock = NSLock()
 
     init(root: URL) {
@@ -92,8 +91,9 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
     }
 
     /// Moves or copies a file into `profile`'s folder under a new name and stamps it as newly added.
+    /// With `publish: false` the caller announces the change itself.
     @discardableResult
-    func addToLibrary(_ source: URL, profile: ProfileID, copy: Bool) throws -> URL {
+    func addToLibrary(_ source: URL, profile: ProfileID, copy: Bool, publish: Bool = true) throws -> URL {
         let ext = source.pathExtension.isEmpty ? "dat" : source.pathExtension
         let destination = try libraryDirectory(for: profile).appendingPathComponent(UUID().uuidString + "." + ext)
         if copy {
@@ -105,7 +105,7 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
         try fileManager.setAttributes([.creationDate: added, .modificationDate: added],
                                       ofItemAtPath: destination.path)
         protect(destination)
-        publishChange(for: profile)
+        if publish { publishChange(for: profile) }
         return destination
     }
 
@@ -138,7 +138,7 @@ final class FileMediaStore: MediaStore, @unchecked Sendable {
             do {
                 try fileManager.removeItem(at: url)
                 CoverStore.remove(for: url)
-                ThumbnailCache.images.removeObject(forKey: url as NSURL)
+                ThumbnailCache.remove(for: url)
             } catch {
                 failures[url] = error.localizedDescription
             }

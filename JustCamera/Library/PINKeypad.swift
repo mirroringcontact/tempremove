@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// Digit grid of the iOS passcode screen. The Cancel / Delete key is placed by `PINEntryView`.
+/// Digit grid of the iOS passcode screen. The Delete key is placed by `PINEntryView`.
 struct PINKeypad: View {
     let model: PINEntryModel
     let keySize: CGFloat
     let rowSpacing: CGFloat
     let columnSpacing: CGFloat
     let isEnabled: Bool
-    /// Landscape puts Cancel / Delete into the grid; portrait draws it lower, like the system.
+    /// Landscape puts Delete into the grid; portrait draws it lower, like the system.
     var includesTrailingKey = false
 
     private let digits: [[Int?]] = [[1, 2, 3], [4, 5, 6], [7, 8, 9], [nil, 0, nil]]
@@ -36,32 +36,26 @@ struct PINKeypad: View {
     }
 }
 
-/// Cancel while nothing is typed, Delete after that, plain text without a circle.
+/// Delete once something is typed, plain text without a circle.
 struct PINTrailingKey: View {
     let model: PINEntryModel
 
     var body: some View {
-        if !model.entry.isEmpty {
-            key("Удалить") { model.deleteLast() }
-        } else if model.allowsCancel {
-            key("Отменить") { model.cancel() }
-        } else {
+        if model.entry.isEmpty {
             Color.clear.accessibilityHidden(true)
+        } else {
+            Button { model.deleteLast() } label: {
+                Text("Удалить")
+                    .font(.system(size: 20))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.white)
         }
-    }
-
-    private func key(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 20))
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .foregroundStyle(.white)
     }
 }
 

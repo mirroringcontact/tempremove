@@ -53,10 +53,8 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         isAppLocked ? .portrait : .landscapeRight
     }
 
-    @IBOutlet weak var darkView: UIView!
     @IBOutlet weak var videoView: UIView!
     @IBOutlet weak var leftBottomView: UIView!
-    @IBOutlet weak var rightTopView: UIView!
     @IBOutlet weak var flipButton: UIButton!
     @IBOutlet weak var libraryButton: UIButton!
     @IBOutlet weak var recordButton: UIButton!
@@ -285,7 +283,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     func stopRecordingForBackground() {
         if recorder.isRecording {
-            stopRecording(isNeedToSaveToFile: true)
+            stopRecording()
         }
     }
 
@@ -300,7 +298,7 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
         case .remoteControlPlay, .remoteControlPause, .remoteControlTogglePlayPause:
             // Headphone buttons never start a recording while the app is locked.
             guard !isAppLocked || recorder.isRecording else { return }
-            toggleRecording(isNeedToSaveToFile: true)
+            toggleRecording()
         default:
             break
         }
@@ -349,12 +347,12 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
 
     @IBAction func recordClicked(_ sender: UIButton) {
         ButtonHaptics.shared.play()
-        toggleRecording(isNeedToSaveToFile: true)
+        toggleRecording()
     }
 
-    func toggleRecording(isNeedToSaveToFile: Bool) {
+    func toggleRecording() {
         if recorder.isRecording {
-            stopRecording(isNeedToSaveToFile: isNeedToSaveToFile)
+            stopRecording()
         } else if startRecording() {
             showAlert("yes")
         }

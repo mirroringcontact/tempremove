@@ -17,9 +17,7 @@ final class ButtonHaptics {
         audio.allowHapticsDuringRecording { error in
             DispatchQueue.main.async {
                 if let error {
-                    #if DEBUG
-                    print("Cannot enable button haptics: \(error)")
-                    #endif
+                    Logger.log("Cannot enable button haptics: \(error)")
                     return
                 }
                 ButtonHaptics.shared.playImpulse()
@@ -55,12 +53,12 @@ final class ButtonHaptics {
                         try current.makePlayer(with: pattern).start(atTime: CHHapticTimeImmediate)
                     } catch {
                         self.engine = nil
-                        print("Button haptic failed: \(error)")
+                        Logger.log("Button haptic failed: \(error)")
                     }
                 }
             }
         } catch {
-            print("Cannot create button haptic engine: \(error)")
+            Logger.log("Cannot create button haptic engine: \(error)")
         }
     }
 }

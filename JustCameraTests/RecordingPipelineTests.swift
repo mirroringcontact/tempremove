@@ -5,20 +5,34 @@ import Testing
 
 @MainActor
 struct RecordingPipelineTests {
+    let root: URL
     let store: FileMediaStore
     let pipeline: RecordingPipeline
 
     init() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("PipelineTests-\(UUID().uuidString)")
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("PipelineTests-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         store = FileMediaStore(root: root)
         pipeline = RecordingPipeline(media: store)
     }
 
-    func stop(save: Bool) async -> Result<RecordingPipeline.Outcome, Error> {
+    func stop(_ pipeline: RecordingPipeline? = nil) async -> Result<RecordingPipeline.Outcome, Error> {
         await withCheckedContinuation { continuation in
-            pipeline.stop(save: save) { continuation.resume(returning: $0) }
+            (pipeline ?? self.pipeline).stop { continuation.resume(returning: $0) }
         }
+    }
+
+    func record(frames: Int, with pipeline: RecordingPipeline) async throws {
+        for index in 0..<frames {
+            let sample = Self.frame(at: index)
+            await Task.detached { pipeline.appendVideo(sample) }.value
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+    }
+
+    /// Polls for up to two seconds.
+    func waitUntil(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(nanoseconds: 10_000_000) }
     }
 
     static func frame(at index: Int) -> CMSampleBuffer {
@@ -43,25 +57,42 @@ struct RecordingPipelineTests {
         #expect(recording.url.lastPathComponent.hasPrefix("rec-guest-"))
     }
 
-    @Test func stopWithoutFramesReportsFailureOrDiscard() async throws {
+    @Test func stopWithoutFramesReportsFailure() async throws {
         _ = try pipeline.start(profile: .owner)
-        if case .success = await stop(save: true) { Issue.record("expected failure without frames") }
+        if case .success = await stop() { Issue.record("expected failure without frames") }
         #expect(!pipeline.isRecording)
-        _ = try pipeline.start(profile: .owner)
-        #expect(try await stop(save: false).get() == .discarded)
     }
 
     @Test func framesBecomeAMovieInTheStartingProfile() async throws {
         _ = try pipeline.start(profile: .guest)
-        for index in 0..<30 {
-            let sample = Self.frame(at: index)
-            await Task.detached { [pipeline] in pipeline.appendVideo(sample) }.value
-            try await Task.sleep(nanoseconds: 5_000_000)
-        }
-        #expect(try await stop(save: true).get() == .saved)
+        try await record(frames: 30, with: pipeline)
+        #expect(try await stop().get() == .saved)
         let items = try store.items(in: .guest)
         #expect(items.count == 1)
         #expect(try store.items(in: .owner).isEmpty)
         #expect(await FileMediaStore.isPlayableVideo(items[0].url))
+    }
+
+    @Test func lowSpaceStopsTheRecordingAndKeepsIt() async throws {
+        let pipeline = RecordingPipeline(media: store, freeSpace: { 1_000 })
+        var reports = 0
+        pipeline.onWriterFailure = { _ in reports += 1 }
+        _ = try pipeline.start(profile: .owner)
+        try await record(frames: 10, with: pipeline)
+        try await waitUntil { reports > 0 }
+        #expect(reports == 1)
+        #expect(try await stop(pipeline).get() == .savedUntilFailure(details: "На iPhone заканчивается место."))
+        #expect(try store.items(in: .owner).count == 1)
+    }
+
+    @Test func aWriterThatCannotStartIsReportedAtOnce() async throws {
+        var reports = 0
+        pipeline.onWriterFailure = { _ in reports += 1 }
+        _ = try pipeline.start(profile: .owner)
+        try FileManager.default.removeItem(at: root)
+        try await record(frames: 5, with: pipeline)
+        try await waitUntil { reports > 0 }
+        #expect(reports == 1)
+        if case .success = await stop() { Issue.record("expected failure without a writer") }
     }
 }

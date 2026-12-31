@@ -8,7 +8,16 @@ extension FileMediaStore {
     @discardableResult
     func importAsset(_ asset: PHAsset, into profile: ProfileID,
                            reportProgress: @escaping @Sendable (Progress) -> Void) async throws -> URL {
-        try await importResource(asset, into: profile, reportProgress: reportProgress)
+        let file = try await importResource(asset, into: profile, reportProgress: reportProgress)
+        await finishImport(of: file, into: profile)
+        return file
+    }
+
+    /// Saves the thumbnail before the library shows the file, so the grid does not decode it again.
+    private func finishImport(of file: URL, into profile: ProfileID) async {
+        let isVideo = UTType(filenameExtension: file.pathExtension)?.conforms(to: .movie) == true
+        await ThumbnailCache.make(for: file, isVideo: isVideo)
+        publishChange(for: profile)
     }
 
     /// Copies the stored Photos file. `.video` / `.photo` are that file.
@@ -38,7 +47,7 @@ extension FileMediaStore {
                 do {
                     defer { try? self.fileManager.removeItem(at: staging) }
                     if let error { throw error }
-                    let added = try self.addToLibrary(staging, profile: profile, copy: false)
+                    let added = try self.addToLibrary(staging, profile: profile, copy: false, publish: false)
                     progress.completedUnitCount = 1000
                     continuation.resume(returning: added)
                 } catch { continuation.resume(throwing: error) }
@@ -55,7 +64,9 @@ extension FileMediaStore {
         var lastError: Error?
         for type in identifiers {
             do {
-                return try await loadProvider(provider, type: type, profile: profile, reportProgress: reportProgress)
+                let file = try await loadProvider(provider, type: type, profile: profile, reportProgress: reportProgress)
+                await finishImport(of: file, into: profile)
+                return file
             } catch {
                 lastError = error
             }
@@ -103,12 +114,7 @@ extension FileMediaStore {
     private func copyProviderFile(_ url: URL, profile: ProfileID, accessingSecurityScope: Bool) throws -> URL {
         let scoped = accessingSecurityScope && url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        return try addToLibrary(url, profile: profile, copy: true)
-    }
-
-
-    func exportToHiddenPhotos(_ url: URL) async throws {
-        try await exportToHiddenPhotos([url])
+        return try addToLibrary(url, profile: profile, copy: true, publish: false)
     }
 
     func exportToHiddenPhotos(_ urls: [URL]) async throws {

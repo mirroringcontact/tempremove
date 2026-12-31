@@ -21,25 +21,19 @@ final class PINEntryModel {
     private(set) var showsError = false
     /// Keys and title are on screen. Set by the host once the layout has settled.
     var isRevealed = false
-    let allowsCancel: Bool
     @ObservationIgnored var onGranted: ((ProfileID) -> Void)?
-    @ObservationIgnored var onCancel: (() -> Void)?
 
     @ObservationIgnored private let check: (String) async -> AccessSession.Attempt
     @ObservationIgnored private let currentRetryDate: () -> Date?
 
-    init(allowsCancel: Bool,
-         check: @escaping (String) async -> AccessSession.Attempt,
-         retryDate: @escaping () -> Date?) {
-        self.allowsCancel = allowsCancel
+    init(check: @escaping (String) async -> AccessSession.Attempt, retryDate: @escaping () -> Date?) {
         self.check = check
         self.currentRetryDate = retryDate
         self.retryDate = retryDate()
     }
 
-    convenience init(access: AccessSession, allowsCancel: Bool) {
-        self.init(allowsCancel: allowsCancel,
-                  check: { [weak access] pin in await access?.submit(pin: pin) ?? .rejected },
+    convenience init(access: AccessSession) {
+        self.init(check: { [weak access] pin in await access?.submit(pin: pin) ?? .rejected },
                   retryDate: { [weak access] in access?.retryDate() })
     }
 
@@ -59,11 +53,6 @@ final class PINEntryModel {
     func deleteLast() {
         guard phase == .entering, !entry.isEmpty else { return }
         entry.removeLast()
-    }
-
-    func cancel() {
-        guard allowsCancel, phase == .entering, entry.isEmpty else { return }
-        onCancel?()
     }
 
     private func submit(_ pin: String) {
@@ -109,10 +98,9 @@ final class PINEntryModel {
 
 #if DEBUG
 extension PINEntryModel {
-    static func preview(entry: String = "", showsError: Bool = false, retryIn: TimeInterval? = nil,
-                        allowsCancel: Bool = true) -> PINEntryModel {
+    static func preview(entry: String = "", showsError: Bool = false, retryIn: TimeInterval? = nil) -> PINEntryModel {
         let retry = retryIn.map { Date.now.addingTimeInterval($0) }
-        let model = PINEntryModel(allowsCancel: allowsCancel, check: { _ in .rejected },
+        let model = PINEntryModel(check: { _ in .rejected },
                                   retryDate: { retry.flatMap { $0 > .now ? $0 : nil } })
         model.entry = entry
         model.showsError = showsError

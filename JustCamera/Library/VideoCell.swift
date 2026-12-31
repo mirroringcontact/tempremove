@@ -38,7 +38,6 @@ final class VideoCell: UICollectionViewCell {
         accessibilityValue = showsSelection ? (isSelected ? "Выбрано" : "Не выбрано") : nil
     }
     private var task: Task<Void, Never>?
-    private var generator: AVAssetImageGenerator?
     private var mediaURL: URL?
 
     override init(frame: CGRect) {
@@ -85,7 +84,6 @@ final class VideoCell: UICollectionViewCell {
     override func prepareForReuse() {
         super.prepareForReuse()
         task?.cancel()
-        generator?.cancelAllCGImageGeneration()
         thumbnail.image = nil
         caption.text = nil
         scrim.isHidden = true
@@ -94,86 +92,27 @@ final class VideoCell: UICollectionViewCell {
     }
 
     func configure(_ video: SavedMedia, previewDimension: CGFloat) {
-        scrim.isHidden = !video.isVideo
-        let date = video.date.formatted(.dateTime.day().month().year())
-        if mediaURL != video.url {
-            task?.cancel()
-            generator?.cancelAllCGImageGeneration()
-            mediaURL = video.url
-            caption.text = nil
-            accessibilityLabel = (video.isVideo ? "Видео, " : "Фото, ") + date
-            thumbnail.image = ThumbnailCache.images.object(forKey: video.url as NSURL)
-        }
-        if thumbnail.image != nil {
-            if video.isVideo, caption.text == nil {
-                loadDuration(of: video)
-            }
-            return
-        }
-        guard video.isVideo else {
-            generator = nil
-            let url = video.url
-            task = Task { [weak self] in
-                let image = await Task.detached {
-                    MediaImage.load(url, maximumDimension: previewDimension)
-                }.value
-                guard !Task.isCancelled, let image else { return }
-                ThumbnailCache.images.setObject(image, forKey: url as NSURL)
-                guard self?.mediaURL == url else { return }
-                self?.thumbnail.image = image
-            }
-            return
-        }
-        let asset = AVURLAsset(url: video.url)
-        let generator = AVAssetImageGenerator(asset: asset)
-        generator.appliesPreferredTrackTransform = true
-        generator.maximumSize = CGSize(width: previewDimension, height: previewDimension)
-        let tolerance = CMTime(seconds: 0.5, preferredTimescale: 600)
-        generator.requestedTimeToleranceBefore = tolerance
-        generator.requestedTimeToleranceAfter = tolerance
-        self.generator = generator
+        task?.cancel()
         let url = video.url
+        let isVideo = video.isVideo
+        mediaURL = url
+        scrim.isHidden = !isVideo
+        accessibilityLabel = (isVideo ? "Видео, " : "Фото, ") + video.date.formatted(.dateTime.day().month().year())
+        thumbnail.image = ThumbnailCache.inMemory(url)
+        // Cancelled on reuse: cells scrolled past must not hold up the ones on screen.
         task = Task { [weak self] in
-            async let duration = asset.load(.duration)
-            if let seconds = try? await duration.seconds, seconds.isFinite, self?.mediaURL == url {
-                let text = Self.durationText(seconds)
-                self?.caption.text = text
-                self?.accessibilityLabel = "Видео, " + date + ", " + text
-            }
-            if let cover = await Task.detached(operation: { CoverStore.image(for: url) }).value {
-                ThumbnailCache.images.setObject(cover, forKey: url as NSURL)
-                guard self?.mediaURL == url else { return }
-                self?.thumbnail.image = cover
-                return
-            }
-            async let frame = generator.image(at: .zero)
-            if let image = try? await frame.image {
-                let poster = UIImage(cgImage: image)
-                ThumbnailCache.images.setObject(poster, forKey: url as NSURL)
-                guard self?.mediaURL == url else { return }
-                self?.thumbnail.image = poster
-            }
+            async let image = ThumbnailCache.image(for: url, isVideo: isVideo, maximumDimension: previewDimension)
+            if isVideo { await self?.showDuration(of: url) }
+            guard let image = await image, self?.mediaURL == url else { return }
+            self?.thumbnail.image = image
         }
     }
 
-    private func loadDuration(of video: SavedMedia) {
-        let asset = AVURLAsset(url: video.url)
-        let url = video.url
-        let date = video.date.formatted(.dateTime.day().month().year())
-        task = Task { [weak self] in
-            guard let seconds = try? await asset.load(.duration).seconds, seconds.isFinite else { return }
-            guard self?.mediaURL == url else { return }
-            let text = Self.durationText(seconds)
-            self?.caption.text = text
-            self?.accessibilityLabel = "Видео, " + date + ", " + text
-        }
-    }
-
-    private static func durationText(_ seconds: Double) -> String {
-        let whole = max(0, Int(seconds))
-        if whole >= 3600 {
-            return String(format: "%d:%02d:%02d", whole / 3600, whole / 60 % 60, whole % 60)
-        }
-        return String(format: "%d:%02d", whole / 60, whole % 60)
+    private func showDuration(of url: URL) async {
+        guard let seconds = try? await AVURLAsset(url: url).load(.duration).seconds, seconds.isFinite,
+              mediaURL == url else { return }
+        let text = VideoProgressBar.timeText(seconds, centiseconds: false)
+        caption.text = text
+        accessibilityLabel = (accessibilityLabel ?? "") + ", " + text
     }
 }

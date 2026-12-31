@@ -8,55 +8,51 @@ struct RecordingWriter {
     let audioInput: AVAssetWriterInput
     let adaptor: AVAssetWriterInputPixelBufferAdaptor
 
-    /// Builds the writer for the first frame. Creating it and starting the encoder can take
-    /// tens of milliseconds, so callers run it outside the writer queue.
-    static func make(url: URL, videoBuffer: CMSampleBuffer,
-                     viewAspect: CGFloat, rotationRadians: CGFloat, levelBand: Bool) -> RecordingWriter? {
-        do {
-            let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
+    /// Builds the writer for the first frame and starts it at `startTime`. Creating it and starting the encoder
+    /// can take tens of milliseconds, so callers run it outside the writer queue.
+    static func make(url: URL, videoBuffer: CMSampleBuffer, viewAspect: CGFloat, rotationRadians: CGFloat,
+                     levelBand: Bool, startTime: CMTime) throws -> RecordingWriter {
+        let writer = try AVAssetWriter(outputURL: url, fileType: .mp4)
 
-            guard let format = CMSampleBufferGetFormatDescription(videoBuffer) else { return nil }
-            let dimensions = CMVideoFormatDescriptionGetDimensions(format)
-            let size = RecordingFrameSize(sourceWidth: dimensions.width, sourceHeight: dimensions.height,
-                                          rotationRadians: rotationRadians, viewAspect: viewAspect,
-                                          levelBand: levelBand)
+        guard let format = CMSampleBufferGetFormatDescription(videoBuffer) else { throw AVError(.invalidSourceMedia) }
+        let dimensions = CMVideoFormatDescriptionGetDimensions(format)
+        let size = RecordingFrameSize(sourceWidth: dimensions.width, sourceHeight: dimensions.height,
+                                      rotationRadians: rotationRadians, viewAspect: viewAspect,
+                                      levelBand: levelBand)
 
-            let videoSettings: [String: Any] = [
-                AVVideoCodecKey: AVVideoCodecType.h264,
-                AVVideoWidthKey: size.width,
-                AVVideoHeightKey: size.height,
-                AVVideoCompressionPropertiesKey: [
-                    AVVideoAverageBitRateKey: 36_000_000,
-                    AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
-                ]
+        let videoSettings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: size.width,
+            AVVideoHeightKey: size.height,
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: 36_000_000,
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel
             ]
-            let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
-            videoInput.expectsMediaDataInRealTime = true
-            let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoInput, sourcePixelBufferAttributes: [
-                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-                kCVPixelBufferWidthKey as String: size.width,
-                kCVPixelBufferHeightKey as String: size.height,
-                kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
-            ])
+        ]
+        let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        videoInput.expectsMediaDataInRealTime = true
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: videoInput, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: size.width,
+            kCVPixelBufferHeightKey as String: size.height,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
+        ])
 
-            let audioSettings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVNumberOfChannelsKey: 2,
-                AVSampleRateKey: 44_100,
-                AVEncoderBitRateKey: 128_000
-            ]
-            let audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
-            audioInput.expectsMediaDataInRealTime = true
+        let audioSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVNumberOfChannelsKey: 2,
+            AVSampleRateKey: 44_100,
+            AVEncoderBitRateKey: 128_000
+        ]
+        let audioInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+        audioInput.expectsMediaDataInRealTime = true
 
-            if writer.canAdd(videoInput) { writer.add(videoInput) }
-            if writer.canAdd(audioInput) { writer.add(audioInput) }
-            return RecordingWriter(writer: writer, videoInput: videoInput, audioInput: audioInput, adaptor: adaptor)
-        } catch {
-            #if DEBUG
-            print("Writer setup error: \(error)")
-            #endif
-            return nil
-        }
+        if writer.canAdd(videoInput) { writer.add(videoInput) }
+        if writer.canAdd(audioInput) { writer.add(audioInput) }
+        // Starting a session on a writer that did not start raises an exception.
+        guard writer.startWriting() else { throw writer.error ?? AVError(.unknown) }
+        writer.startSession(atSourceTime: startTime)
+        return RecordingWriter(writer: writer, videoInput: videoInput, audioInput: audioInput, adaptor: adaptor)
     }
 
     /// Rotates the camera frame and cuts the centre of it into `destination`. `region` is the size, in turned

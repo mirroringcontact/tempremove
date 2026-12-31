@@ -17,9 +17,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         Task.detached(priority: .utility) {
             media.prepare()
             let report = await media.recoverStaging()
-            #if DEBUG
-            print("Staging recovery: \(report)")
-            #endif
+            Logger.log("Staging recovery: \(report)")
         }
         window.backgroundColor = .black
         if let camera = window.rootViewController as? ViewController {

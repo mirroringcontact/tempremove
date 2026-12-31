@@ -41,17 +41,6 @@
                ReferencedContainer = "container:JustCamera.xcodeproj">
             </BuildableReference>
          </TestableReference>
-         <TestableReference
-            skipped = "NO"
-            parallelizable = "YES">
-            <BuildableReference
-               BuildableIdentifier = "primary"
-               BlueprintIdentifier = "E8219C7F2CB6C91F00169DC1"
-               BuildableName = "JustCameraUITests.xctest"
-               BlueprintName = "JustCameraUITests"
-               ReferencedContainer = "container:JustCamera.xcodeproj">
-            </BuildableReference>
-         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

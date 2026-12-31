@@ -14,10 +14,10 @@ extension ViewController {
     /// Hands the sample outputs to this controller and starts the camera. Results arrive in `captureStates`.
     func setupCaptureSession() {
         capture.isRecording = { [recorder] in recorder.isRecording }
-        // The writer failed mid-recording: stop now, so the user sees it at once and keeps what was written.
+        // The recording cannot go on: stop now, so the user sees it at once and keeps what was written.
         recorder.onWriterFailure = { [weak self] _ in
             guard let self, recorder.isRecording else { return }
-            stopRecording(isNeedToSaveToFile: true)
+            stopRecording()
         }
         frameSink = display.frames
         let states = capture.states
@@ -39,14 +39,12 @@ extension ViewController {
             installPreviewLayer(visible: !isAppLocked)
             registerTVPreview()
         case .failed(let message):
-            darkView.alpha = 0
             presentRecordingError(NSError(domain: "Camera", code: -3, userInfo: [NSLocalizedDescriptionKey: message]))
         case .interrupted(let reason, let inBackground):
             // Background interruptions end automatically when the app becomes active.
             guard !inBackground, viewIfLoaded?.window != nil, coordinator?.isCameraFrontmost ?? true else { return }
-            let description = AVCaptureSession.InterruptionReason(rawValue: reason).map { "\($0)" } ?? "\(reason)"
             presentRecordingError(NSError(domain: "Camera", code: reason,
-                userInfo: [NSLocalizedDescriptionKey: "Камера временно недоступна. Причина прерывания: \(description)."]))
+                userInfo: [NSLocalizedDescriptionKey: CaptureState.interruptionMessage(reason: reason)]))
         case .permissionDenied(let camera, let microphone):
             presentPermissionAlert(CaptureState.permissionMessage(camera: camera, microphone: microphone))
         }
@@ -104,9 +102,7 @@ extension ViewController {
     func flipCamera() {
         capture.switchCamera(outputOrientation: lastLandscapeOrientation) { [weak self] applied, error in
             guard let self else { return }
-            #if DEBUG
-            if let error { print("Flip camera error: \(error)") }
-            #endif
+            if let error { Logger.log("Flip camera error: \(error)") }
             captureQuality = applied
             updatePreviewOrientation()
         }
@@ -122,14 +118,13 @@ extension ViewController {
             _ = try recorder.start(profile: profile)
             return true
         } catch {
-            darkView.alpha = 0
             presentRecordingError(error)
             return false
         }
     }
 
     /// Saves to the profile the recording started in, even if the app locked meanwhile.
-    func stopRecording(isNeedToSaveToFile: Bool) {
+    func stopRecording() {
         // Завершение mp4 (finishWriting и перенос в медиатеку) должно успеть и в фоне:
         // без background task процесс могут приостановить, и файл останется без moov.
         var backgroundTask = UIBackgroundTaskIdentifier.invalid
@@ -137,7 +132,7 @@ extension ViewController {
             UIApplication.shared.endBackgroundTask(backgroundTask)
             backgroundTask = .invalid
         }
-        recorder.stop(save: isNeedToSaveToFile) { [weak self] result in
+        recorder.stop { [weak self] result in
             defer {
                 if backgroundTask != .invalid {
                     UIApplication.shared.endBackgroundTask(backgroundTask)
@@ -153,10 +148,7 @@ extension ViewController {
                 presentRecordingError(NSError(domain: "Recording", code: 4, userInfo: [
                     NSLocalizedDescriptionKey: "Запись прервалась, сохранено до момента ошибки.\n\(details)"
                 ]))
-            case .success(.discarded):
-                darkView.alpha = 0
             case .failure(let error):
-                darkView.alpha = 0
                 presentRecordingError(error)
             }
         }
@@ -190,13 +182,11 @@ extension ViewController: AVCaptureVideoDataOutputSampleBufferDelegate, AVCaptur
         }
     }
 
-    #if DEBUG
     func captureOutput(_ output: AVCaptureOutput,
                        didDrop sampleBuffer: CMSampleBuffer,
                        from connection: AVCaptureConnection) {
         guard output === capture.videoOutput, recorder.isRecording else { return }
         let reason = CMGetAttachment(sampleBuffer, key: kCMSampleBufferAttachmentKey_DroppedFrameReason, attachmentModeOut: nil)
-        print("Recording dropped video frame: \(String(describing: reason))")
+        Logger.log("Recording dropped video frame: \(String(describing: reason))")
     }
-    #endif
 }

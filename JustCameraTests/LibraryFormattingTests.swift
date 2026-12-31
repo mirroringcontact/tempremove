@@ -19,4 +19,9 @@ struct LibraryFormattingTests {
         #expect(LibraryGridModel.sizeText(1_000_000_000) == "1гб")
         #expect(LibraryGridModel.sizeText(2_600_000_000) == "3гб")
     }
+
+    @Test func infoShowsHoursLikeTheRestOfTheApp() {
+        let info = MediaFileInfo(pixelSize: nil, byteCount: nil, format: "MP4", duration: 4530.7)
+        #expect(info.lines == ["Формат: MP4", "Длительность: 1:15:30"])
+    }
 }

@@ -261,7 +261,7 @@ final class VideoProgressBar: UIView {
     }
 
     /// Rounded down. Centiseconds: `m:ss.cc` or `h:mm:ss.cc`. Whole seconds: `m:ss` or `h:mm:ss`.
-    static func timeText(_ seconds: Double, centiseconds: Bool) -> String {
+    nonisolated static func timeText(_ seconds: Double, centiseconds: Bool) -> String {
         let scale = centiseconds ? 100 : 1
         let units = max(0, Int((seconds * Double(scale)).rounded(.down)))
         let total = units / scale

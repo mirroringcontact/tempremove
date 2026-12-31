@@ -4,8 +4,8 @@ import Testing
 
 @MainActor
 struct PINEntryModelTests {
-    private func makeModel(allowsCancel: Bool = true, retry: Date? = nil) -> PINEntryModel {
-        PINEntryModel(allowsCancel: allowsCancel, check: { _ in .rejected }, retryDate: { retry })
+    private func makeModel(retry: Date? = nil) -> PINEntryModel {
+        PINEntryModel(check: { _ in .rejected }, retryDate: { retry })
     }
 
     @Test func digitsAppendAndDelete() {
@@ -32,22 +32,6 @@ struct PINEntryModelTests {
         model.append(1)
         #expect(model.entry.isEmpty)
         #expect(model.isThrottled(at: .now))
-    }
-
-    @Test func cancelOnlyWhenAllowedAndEmpty() {
-        var cancels = 0
-        let model = makeModel()
-        model.onCancel = { cancels += 1 }
-        model.append(1)
-        model.cancel()
-        model.deleteLast()
-        model.cancel()
-        #expect(cancels == 1)
-
-        let locked = makeModel(allowsCancel: false)
-        locked.onCancel = { cancels += 1 }
-        locked.cancel()
-        #expect(cancels == 1)
     }
 
     @Test func retryMessage() {

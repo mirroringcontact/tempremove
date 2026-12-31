@@ -19,7 +19,7 @@
 `Docs/REBUILD.md` — полное описание приложения и настройки для сборки с нуля другой моделью; для обычных задач не читать.
 - `App/` — `AppDelegate`, `SceneDelegate`, `AppEnvironment` (сборка сервисов), `AppCoordinator` (+`+Presentation`,
   вся навигация и реакция на блокировку), `AppRoute` (машина Locked → Camera → Library → Viewer → Editor),
-  `AppOverlay` (алерты), `ButtonHaptics`.
+  `AppOverlay` (алерты), `ButtonHaptics`, `Logger` (весь отладочный вывод).
 - `Access/` — `AccessSession` (профиль, блокировка, автоблокировка, проверка PIN), `ProfileID`,
   `PINCredential`, `PINAttemptPolicy`, `AccessStorage` + `KeychainAccessStorage`.
 - `Audio/` — `AudioSessionService`, единственный владелец `AVAudioSession`.
@@ -29,7 +29,8 @@
 - `Display/` — `ExternalDisplayService`, `ExternalDisplayContent`, `CameraFrameSink`, `TVPictureInPicture` (окно видео на ТВ, `TVVideoLayout`).
 - `Library/` — всё о медиатеке:
   - хранилище: `MediaStore` (протокол) → `FileMediaStore` (+`+Import`, `+Edits`, `+Order` — свой порядок файлов),
-    `MediaChangeBroadcaster`, `StagingRecovery`, `LibraryModels` (`SavedMedia`), `MediaImage` (миниатюры), `CoverStore` (обложки видео);
+    `MediaChangeBroadcaster`, `StagingRecovery`, `LibraryModels` (`SavedMedia`), `MediaImage` (чтение и поворот картинки),
+    `ThumbnailCache` (миниатюры в памяти и на диске), `CoverStore` (обложки видео);
   - сетка: `VideoLibraryViewController` (+`+Chrome`, `+Selection`, `+Actions`, `+Playback`), `LibraryGridModel`, `VideoCell`,
     `LibraryEdgeSwipe` (свайп назад), `VideoCoverPickerController` (выбор обложки);
   - просмотр: `MediaViewerController` (+`+Dismiss`, `+Replace`), `MediaPageController`, `MediaViewerTopBar`, `MediaViewerBottomBar`,
@@ -68,7 +69,8 @@
 - AVCaptureSession меняется только на `sessionQueue`, состояние writer — только на `writerQueue`.
 - Любая операция с файлами медиатеки должна знать свой профиль (`ProfileID`).
 - Не писать PIN-коды и другие секреты в документы, логи и сообщения коммитов.
-- Отладочный вывод только под `#if DEBUG`.
+- Отладочный вывод — всегда через `Logger.log(...)` (`App/Logger.swift`). `print`, `NSLog` и `os.Logger` в коде не писать,
+  `#if DEBUG` вокруг вызова не ставить: проверка уже внутри `Logger`.
 
 ## Не читать (запрещено в `.claude/settings.json`)
 `DerivedData/`, `build/`, `*.xcassets`, `xcuserdata/`, `.cursor/` (правила для Cursor, важное уже перенесено сюда),
@@ -77,7 +79,7 @@
 ## Сборка и тесты
 - Сборка + юнит-тесты (~1 мин): `scripts/check.sh`. Другой симулятор: `SIMULATOR="iPhone 17 Pro" scripts/check.sh`.
 - Сборка, установка и запуск на iPhone: `scripts/install.sh [UDID]`, без предварительной сборки под симулятор.
-- Схема `JustCamera`, цели `TestCamera` (приложение), `JustCameraTests`, `JustCameraUITests`.
+- Схема `JustCamera`, цели `TestCamera` (приложение) и `JustCameraTests`.
 - Если нужен сам `xcodebuild` — только с `2>&1 | xcbeautify --quiet`: сырой вывод огромный.
 
 Камеру, запись, Bluetooth, ТВ и Keychain на устройстве в симуляторе не проверить: такие изменения проверяет

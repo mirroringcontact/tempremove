@@ -25,6 +25,13 @@ struct CaptureEngineTests {
         #expect(CaptureState.permissionMessage(camera: true, microphone: true).contains("Настройках"))
     }
 
+    @Test(arguments: [2, 3, 4, 5, 99])
+    func interruptionMessagesAreReadable(reason: Int) {
+        let text = CaptureState.interruptionMessage(reason: reason)
+        #expect(!text.contains("InterruptionReason") && !text.contains("rawValue"))
+        #expect(text.hasSuffix("."))
+    }
+
     @Test func engineStartsIdleWithOutputsReady() {
         let engine = CaptureEngine(audio: .shared)
         #expect(engine.session.inputs.isEmpty)

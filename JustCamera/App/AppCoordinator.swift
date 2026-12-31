@@ -60,9 +60,7 @@ final class AppCoordinator {
     @discardableResult
     func apply(_ event: AppRoute.Event) -> Bool {
         guard let next = AppRoute.next(from: route, on: event) else {
-            #if DEBUG
-            print("AppCoordinator: ignored \(event) in \(route)")
-            #endif
+            Logger.log("AppCoordinator: ignored \(event) in \(route)")
             return false
         }
         route = next
@@ -126,8 +124,6 @@ final class AppCoordinator {
         display.setLocked(true)
         host.hidesStatusBarForTurn = false
         let password = LibraryPasswordController(access: access)
-        password.allowsCancel = false
-        password.closesOnGrant = false
         password.onSubmit = { [weak self] _ in self?.didUnlock() }
         lockController = password
         showOverlay(password, animated: false)

@@ -45,8 +45,7 @@ struct MediaFileInfo: Sendable {
         }
         lines.append("Формат: \(format)")
         if let duration, duration.isFinite, duration > 0 {
-            let seconds = Int(duration.rounded())
-            lines.append(String(format: "Длительность: %d:%02d", seconds / 60, seconds % 60))
+            lines.append("Длительность: " + VideoProgressBar.timeText(duration, centiseconds: false))
         }
         return lines
     }

@@ -23,6 +23,22 @@ enum CaptureState: Equatable, Sendable {
             return "Нет доступа к микрофону. Разрешите его в Настройках, чтобы записывать звук."
         }
     }
+
+    /// The user-facing text for an `AVCaptureSession.InterruptionReason`.
+    static func interruptionMessage(reason: Int) -> String {
+        switch AVCaptureSession.InterruptionReason(rawValue: reason) {
+        case .audioDeviceInUseByAnotherClient:
+            return "Микрофон занят, например звонком. Камера включится, когда он освободится."
+        case .videoDeviceInUseByAnotherClient:
+            return "Камеру использует другое приложение. Закройте его, и она включится."
+        case .videoDeviceNotAvailableWithMultipleForegroundApps:
+            return "Камера не работает, пока на экране открыто несколько приложений."
+        case .videoDeviceNotAvailableDueToSystemPressure:
+            return "iPhone перегрелся или перегружен. Дайте ему остыть, и камера включится."
+        default:
+            return "Камера временно недоступна. Попробуйте чуть позже."
+        }
+    }
 }
 
 /// Whether the app may use a capture device, from `AVCaptureDevice.authorizationStatus`.

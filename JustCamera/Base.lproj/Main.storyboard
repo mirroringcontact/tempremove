@@ -131,10 +131,6 @@
                                     <constraint firstAttribute="width" constant="168" id="QlW-Hit-Wd"/>
                                 </constraints>
                             </view>
-                            <view alpha="0.0" contentMode="scaleToFill" translatesAutoresizingMaskIntoConstraints="NO" id="XOb-HA-0lJ">
-                                <rect key="frame" x="0.0" y="0.0" width="440" height="956"/>
-                                <color key="backgroundColor" white="0.0" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
-                            </view>
                         </subviews>
                         <viewLayoutGuide key="safeArea" id="6Tk-OE-BBY"/>
                         <color key="backgroundColor" systemColor="systemBackgroundColor"/>
@@ -143,30 +139,24 @@
                             <constraint firstItem="qqt-Xs-c88" firstAttribute="top" secondItem="8bC-Xf-vdC" secondAttribute="top" id="CRb-Sj-Zir"/>
                             <constraint firstItem="mCQ-PC-s8E" firstAttribute="leading" secondItem="8bC-Xf-vdC" secondAttribute="leading" id="Gdx-E4-mPM"/>
                             <constraint firstItem="qqt-Xs-c88" firstAttribute="leading" secondItem="8bC-Xf-vdC" secondAttribute="leading" id="Hm5-I5-sw1"/>
-                            <constraint firstAttribute="trailing" secondItem="XOb-HA-0lJ" secondAttribute="trailing" id="LWP-jt-6Ul"/>
                             <constraint firstItem="z3M-OG-Cnj" firstAttribute="centerY" secondItem="8bC-Xf-vdC" secondAttribute="centerY" id="Nce-2u-Sjn"/>
-                            <constraint firstAttribute="bottom" secondItem="XOb-HA-0lJ" secondAttribute="bottom" id="OKf-qH-ksa"/>
                             <constraint firstItem="QlV-Top-Ctr" firstAttribute="centerX" secondItem="8bC-Xf-vdC" secondAttribute="centerX" id="QlX-Ctr-Pin"/>
                             <constraint firstItem="QlV-Top-Ctr" firstAttribute="top" secondItem="8bC-Xf-vdC" secondAttribute="top" id="QlY-Top-Pin"/>
                             <constraint firstItem="Svb-tG-9ll" firstAttribute="top" secondItem="8bC-Xf-vdC" secondAttribute="top" id="TJf-iH-ziZ"/>
                             <constraint firstItem="Svb-tG-9ll" firstAttribute="bottom" secondItem="8bC-Xf-vdC" secondAttribute="bottom" id="Wy2-NM-7zK"/>
                             <constraint firstAttribute="bottom" secondItem="9Xd-jy-GsW" secondAttribute="bottom" id="cDw-VQ-DMf"/>
                             <constraint firstAttribute="trailing" secondItem="9Xd-jy-GsW" secondAttribute="trailing" id="cjV-tt-MuG"/>
-                            <constraint firstItem="XOb-HA-0lJ" firstAttribute="leading" secondItem="8bC-Xf-vdC" secondAttribute="leading" id="eHy-tn-PxT"/>
                             <constraint firstAttribute="trailing" secondItem="Svb-tG-9ll" secondAttribute="trailing" id="ffW-7p-feg"/>
-                            <constraint firstItem="XOb-HA-0lJ" firstAttribute="top" secondItem="8bC-Xf-vdC" secondAttribute="top" id="r2D-aP-fw5"/>
                             <constraint firstItem="z3M-OG-Cnj" firstAttribute="centerX" secondItem="8bC-Xf-vdC" secondAttribute="centerX" id="rdA-kj-qND"/>
                             <constraint firstAttribute="bottom" secondItem="mCQ-PC-s8E" secondAttribute="bottom" id="tiM-Cf-UFf"/>
                         </constraints>
                     </view>
                     <connections>
-                        <outlet property="darkView" destination="XOb-HA-0lJ" id="Yr3-Ti-wbK"/>
                         <outlet property="flipButton" destination="9Xd-jy-GsW" id="Sjn-16-IWy"/>
                         <outlet property="leftBottomView" destination="mCQ-PC-s8E" id="QCC-hH-k7a"/>
                         <outlet property="libraryButton" destination="RZ0-XX-PIC" id="LibraryButtonOutlet"/>
                         <outlet property="qualityButton" destination="QlB-Top-Btn" id="QlO-Btn-Out"/>
                         <outlet property="recordButton" destination="Xws-df-2ve" id="Ard-us-zde"/>
-                        <outlet property="rightTopView" destination="qqt-Xs-c88" id="P8c-s8-eRn"/>
                         <outlet property="videoView" destination="Svb-tG-9ll" id="ktW-9j-wM7"/>
                     </connections>
                 </viewController>

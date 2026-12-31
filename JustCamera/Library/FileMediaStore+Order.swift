@@ -64,8 +64,7 @@ extension FileMediaStore {
         renameInOrder(from: original, to: imported, profile: profile)
         try fileManager.removeItem(at: original)
         CoverStore.remove(for: original)
-        ThumbnailCache.images.removeObject(forKey: original as NSURL)
-        ThumbnailCache.images.removeObject(forKey: imported as NSURL)
+        ThumbnailCache.remove(for: original)
         publishChange(for: profile)
     }
 }

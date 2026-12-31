@@ -233,9 +233,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 device.unlockForConfiguration()
                 zoom = next
             } catch {
-                #if DEBUG
-                print("Zoom error: \(error)")
-                #endif
+                Logger.log("Zoom error: \(error)")
             }
         }
     }

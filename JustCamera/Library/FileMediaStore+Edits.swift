@@ -17,7 +17,7 @@ extension FileMediaStore {
         guard isLibraryFile(video, of: profile) else { throw CocoaError(.fileWriteNoPermission) }
         let scaled = image.preparingThumbnail(of: CGSize(width: 720, height: 720)) ?? image
         try CoverStore.save(scaled, for: video)
-        ThumbnailCache.images.removeObject(forKey: video as NSURL)
+        ThumbnailCache.remove(for: video)
         publishChange(for: profile, replaced: [video: video])
     }
 
@@ -45,8 +45,8 @@ extension FileMediaStore {
         protect(target)
         CoverStore.remove(for: original)
         CoverStore.remove(for: target)
-        ThumbnailCache.images.removeObject(forKey: original as NSURL)
-        ThumbnailCache.images.removeObject(forKey: target as NSURL)
+        ThumbnailCache.remove(for: original)
+        ThumbnailCache.remove(for: target)
         if target != original { renameInOrder(from: original, to: target, profile: profile) }
         publishChange(for: profile, replaced: [original: target])
         return target

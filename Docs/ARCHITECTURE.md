@@ -18,10 +18,10 @@
 | `Access/AccessSession` | состояние `locked` / `unlocked(ProfileID)`, проверка PIN, лимит попыток, автоблокировка через 5 с в фоне | main (хеширование в `Task.detached`) |
 | `Access/KeychainAccessStorage` | хеши PIN и счётчик ошибок в Keychain (за протоколом `AccessStorage`) | вызывающий |
 | `Access/PINCredential`, `PINAttemptPolicy` | PBKDF2-SHA256 с солью; задержки после ошибок | — |
-| `Library/MediaStore` → `FileMediaStore` (+`+Import`, `+Edits`, `+Order`), `CoverStore` | папки профилей, список и свой порядок, обложки видео, удаление, staging, импорт из Фото, экспорт в скрытый альбом, правки, поток `MediaChange` | потокобезопасен (`NSLock`), файловая работа на потоке вызывающего — звать не с главного |
+| `Library/MediaStore` → `FileMediaStore` (+`+Import`, `+Edits`, `+Order`), `CoverStore`, `ThumbnailCache` | папки профилей, список и свой порядок, обложки видео, миниатюры, удаление, staging, импорт из Фото, экспорт в скрытый альбом, правки, поток `MediaChange` | потокобезопасен (`NSLock`), файловая работа на потоке вызывающего — звать не с главного |
 | `Audio/AudioSessionService` | единственный, кто настраивает `AVAudioSession`: режимы `recording` / `playbackWhileRecording` / `playback`, выбор Bluetooth-входа, хаптика во время записи | своя очередь `audio.session.queue` |
 | `Camera/CaptureEngine` | `AVCaptureSession`: разрешения, входы/выходы, качество, зум, смена камеры с откатом, прерывания, `mediaServicesWereReset`, пауза под просмотр; наружу `AsyncStream<CaptureState>` | `sessionQueue` |
-| `Camera/RecordingPipeline` (+`RecordingWriter`) | запись как значение `Recording(url, profile)`; writer, рендер кадра, фоновый прогрев | `writerQueue`, `prewarmQueue`; флаги под `NSLock` |
+| `Camera/RecordingPipeline` (+`RecordingWriter`) | запись как значение `Recording(url, profile)`; writer, рендер кадра, фоновый прогрев, остановка при нехватке места (< 500 МБ) | `writerQueue`, `prewarmQueue`, `spaceQueue`; флаги под `NSLock` |
 | `Camera/SkinSmoother` + `FaceTracker` | фильтр кожи на кадрах камеры (превью, ТВ, запись); маска лица через Vision | очередь кадров; поиск лица — `camera.face.queue` |
 | `Display/ExternalDisplayService` (+`TVPictureInPicture`) | модель `ExternalDisplayContent` для ТВ (камера / фото / видео + вьюпорт + поворот), включение сцены ТВ | main |
 | `Display/CameraFrameSink` | кадры камеры на ТВ без `sync` с главного | `NSLock` |
@@ -69,9 +69,11 @@ SceneDelegate ─▶ AppCoordinator ─▶ экраны (камера, меди�
    `RecordingStaging/rec-<profile>-<UUID>.mp4`; создаётся `Recording(url, profile)`.
 4. Кадры с `videoOutputQueue` / `audioOutputQueue` → `appendVideo` / `appendAudio`; writer пишет
    mp4 одним куском (без фрагментов): при падении во время записи файл теряется.
-5. `stop(save:)` → `media.saveRecording(url, to: recording.profile)` — в профиль, с которым запись началась,
+5. Writer не запустился, упал или кончается место → один раз `onWriterFailure`, экран останавливает запись;
+   записанное сохраняется с итогом `savedUntilFailure`.
+6. `stop` → `media.saveRecording(url, to: recording.profile)` — в профиль, с которым запись началась,
    даже если приложение успело заблокироваться. Уход в фон останавливает и сохраняет запись.
-6. `MediaStore` публикует `MediaChange(profile:)`; сетка слушает `changes()` и реагирует только на свой профиль.
+7. `MediaStore` публикует `MediaChange(profile:)`; сетка слушает `changes()` и реагирует только на свой профиль.
 
 ## Поток данных: импорт
 1. Координатор открывает медиатеку с `profile: ProfileID` из `access.currentProfile`.
@@ -105,6 +107,8 @@ SceneDelegate ─▶ AppCoordinator ─▶ экраны (камера, меди�
   переносится в свой профиль, остальное удаляется (`StagingRecovery`).
 - `Application Support/Covers/<owner|guest>/<файл>.jpg` — выбранные обложки видео (`CoverStore`);
   `.order.json` в папке профиля — свой порядок файлов.
+- `Caches/Thumbnails/<owner|guest>/<файл>.jpg` — миниатюры сетки (`ThumbnailCache`): при импорте создаются до
+  `MediaChange`, для остальных файлов — при первом показе; удаляются вместе с файлом, правкой или сменой обложки.
 - Защита файлов `completeUnlessOpen`; папки остаются в бэкапе (`isExcludedFromBackup = false`).
 - PIN: только хеши PBKDF2-SHA256 (100 000 итераций, соль) в Keychain,
   `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. Первый запуск засевает хеши прежних кодов; после входа
@@ -121,7 +125,7 @@ SceneDelegate ─▶ AppCoordinator ─▶ экраны (камера, меди�
 на ТВ не видно: фото или видео на весь экран.
 
 ## Тесты
-Swift Testing в `JustCameraTests/`: геометрия, `AccessSession` и PIN, `FileMediaStore` на временной папке,
+Swift Testing в `JustCameraTests/`: геометрия, `AccessSession` и PIN, `FileMediaStore` на временной папке, `ThumbnailCache`,
 `AppRoute`, `LibraryGridModel`, `RecordingPipeline` (кадры → воспроизводимый файл), `EditService`, `PhotoRenderer`,
 `ExternalDisplayService`. Камеру, Bluetooth, ТВ и Keychain на устройстве проверяет человек.
 

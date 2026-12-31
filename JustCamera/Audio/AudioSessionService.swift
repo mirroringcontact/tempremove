@@ -88,13 +88,9 @@ final class AudioSessionService: @unchecked Sendable {
         }) else { return }
         do {
             try session.setPreferredInput(input)
-            #if DEBUG
-            print("Using Bluetooth input: \(input)")
-            #endif
+            Logger.log("Using Bluetooth input: \(input)")
         } catch {
-            #if DEBUG
-            print("Preferred Bluetooth input error: \(error)")
-            #endif
+            Logger.log("Preferred Bluetooth input error: \(error)")
         }
     }
 
