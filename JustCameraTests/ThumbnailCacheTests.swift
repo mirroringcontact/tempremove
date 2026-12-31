@@ -3,6 +3,8 @@ import Foundation
 import Testing
 import UIKit
 import UniformTypeIdentifiers
+@testable import Editing
+@testable import MediaStorage
 @testable import TestCamera
 
 struct ThumbnailCacheTests {

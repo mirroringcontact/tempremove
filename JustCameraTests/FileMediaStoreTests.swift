@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Testing
+@testable import MediaStorage
 @testable import TestCamera
 
 struct FileMediaStoreTests {

@@ -1,4 +1,5 @@
 import AVFoundation
+import Capture
 import UIKit
 
 final class CameraDisplayDelegate: UIResponder, UIWindowSceneDelegate {

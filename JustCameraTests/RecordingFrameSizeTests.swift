@@ -1,5 +1,6 @@
 import CoreGraphics
 import Testing
+@testable import Capture
 @testable import TestCamera
 
 struct RecordingFrameSizeTests {

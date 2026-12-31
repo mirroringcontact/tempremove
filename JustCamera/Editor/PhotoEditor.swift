@@ -1,3 +1,6 @@
+import Access
+import Editing
+import MediaStorage
 import UIKit
 
 final class PhotoEditorViewController: UIViewController {

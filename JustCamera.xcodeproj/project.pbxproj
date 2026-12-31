@@ -6,6 +6,10 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		E8A0D0032F05000000000001 /* Modules in Frameworks */ = {isa = PBXBuildFile; productRef = E8A0D0022F05000000000001 /* Modules */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXContainerItemProxy section */
 		E8219C772CB6C91F00169DC1 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -52,6 +56,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				E8A0D0032F05000000000001 /* Modules in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -103,6 +108,7 @@
 			);
 			name = TestCamera;
 			packageProductDependencies = (
+				E8A0D0022F05000000000001 /* Modules */,
 			);
 			productName = JustCamera;
 			productReference = E8219C602CB6C91E00169DC1 /* TestCamera.app */;
@@ -158,6 +164,9 @@
 				Base,
 			);
 			mainGroup = E8219C572CB6C91E00169DC1;
+			packageReferences = (
+				E8A0D0012F05000000000001 /* XCLocalSwiftPackageReference "Modules" */,
+			);
 			minimizedProjectReferenceProxies = 1;
 			preferredProjectObjectVersion = 77;
 			productRefGroup = E8219C612CB6C91E00169DC1 /* Products */;
@@ -475,6 +484,20 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCLocalSwiftPackageReference section */
+		E8A0D0012F05000000000001 /* XCLocalSwiftPackageReference "Modules" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules;
+		};
+/* End XCLocalSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		E8A0D0022F05000000000001 /* Modules */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Modules;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = E8219C582CB6C91E00169DC1 /* Project object */;
 }

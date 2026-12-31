@@ -3,6 +3,7 @@ import Foundation
 import ImageIO
 import Testing
 import UniformTypeIdentifiers
+@testable import Editing
 @testable import TestCamera
 
 struct PhotoRendererTests {

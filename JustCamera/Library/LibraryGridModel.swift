@@ -1,4 +1,5 @@
 import Foundation
+import MediaStorage
 
 /// What the library grid shows: the files in order, selection mode and the selected files.
 /// Files are identified by URL, never by position, so a change in the list while the user

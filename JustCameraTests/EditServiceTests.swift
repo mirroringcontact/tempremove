@@ -2,6 +2,9 @@ import CoreGraphics
 import Foundation
 import ImageIO
 import Testing
+@testable import Access
+@testable import Editing
+@testable import MediaStorage
 @testable import TestCamera
 
 struct EditServiceTests {

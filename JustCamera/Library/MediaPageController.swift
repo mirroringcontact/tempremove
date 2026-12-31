@@ -1,4 +1,5 @@
 import AVFoundation
+import MediaStorage
 import UIKit
 
 private final class PlayerSurfaceView: UIView {

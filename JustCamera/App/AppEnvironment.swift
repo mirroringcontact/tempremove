@@ -1,4 +1,9 @@
+import Access
+import Audio
+import Capture
+import Editing
 import Foundation
+import MediaStorage
 
 /// The app's services, built once and handed to screens instead of being looked up globally.
 @MainActor

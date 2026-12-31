@@ -14,49 +14,54 @@
 - Цель приложения в Xcode называется `TestCamera` (модуль `TestCamera`, в тестах `@testable import TestCamera`),
   схема — `JustCamera`.
 
-## Структура (всё в `JustCamera/`)
+## Структура
+Сервисы — модули локального пакета `Modules/` (`Modules/Sources/<Модуль>/`), экраны и сборка приложения — в `JustCamera/`.
 Подробно (модули, зависимости, потоки, хранение) → `Docs/ARCHITECTURE.md`.
 `Docs/REBUILD.md`, `Docs/REBUILD2.md` (локальные, не в git) — не читать. 
 - `App/` — `AppDelegate`, `SceneDelegate`, `AppEnvironment` (сборка сервисов), `AppCoordinator` (+`+Presentation`,
   вся навигация и реакция на блокировку), `AppRoute` (машина Locked → Camera → Library → Viewer → Editor),
-  `AppOverlay` (алерты), `ButtonHaptics`, `Logger` (весь отладочный вывод).
-- `Access/` — `AccessSession` (профиль, блокировка, автоблокировка, проверка PIN), `ProfileID`,
+  `AppOverlay` (алерты), `ButtonHaptics`.
+- `Modules/…/Logging` — `Logger` (весь отладочный вывод).
+- `Modules/…/Access` — `AccessSession` (профиль, блокировка, автоблокировка, проверка PIN), `ProfileID`,
   `PINCredential`, `PINAttemptPolicy`, `AccessStorage` + `KeychainAccessStorage`.
-- `Audio/` — `AudioSessionService`, единственный владелец `AVAudioSession`.
-- `Camera/` — `CaptureEngine` (`AVCaptureSession`), `CaptureState`, `ZoomLevel`, `CameraPositionStore`; запись: `RecordingPipeline`
+- `Modules/…/Audio` — `AudioSessionService`, единственный владелец `AVAudioSession`.
+- `Modules/…/Capture` — `CaptureEngine` (`AVCaptureSession`), `CaptureState`, `CaptureQuality`, `ZoomLevel`, `CameraPositionStore`; запись: `RecordingPipeline`
   + `RecordingWriter`, `RecordingFrameSize`, `RecordingAudioFormat`; фильтр кожи: `SkinSmoother` + `FaceTracker` (маска лица);
-  экран камеры `ViewController` (+`+Capture`, `+Television`, `+SkinFilter`); `CameraDisplay.swift` — сцена и вид ТВ.
-- `Display/` — `ExternalDisplayService`, `ExternalDisplayContent`, `CameraFrameSink`, `TVPictureInPicture` (окно видео на ТВ, `TVVideoLayout`).
-- `Library/` — всё о медиатеке:
-  - хранилище: `MediaStore` (протокол) → `FileMediaStore` (+`+Import`, `+Edits`, `+Order` — свой порядок файлов),
-    `MediaChangeBroadcaster`, `StagingRecovery`, `LibraryModels` (`SavedMedia`), `MediaImage` (чтение и поворот картинки),
-    `ThumbnailCache` (миниатюры в памяти и на диске), `CoverStore` (обложки видео);
+  `CameraFrameSink` (кадры на ТВ).
+- `Camera/` — экран камеры `ViewController` (+`+Capture`, `+Television`, `+SkinFilter`); `CameraDisplay.swift` — сцена и вид ТВ.
+- `Display/` — `ExternalDisplayService`, `ExternalDisplayContent`, `TVPictureInPicture` (окно видео на ТВ, `TVVideoLayout`).
+- `Modules/…/MediaStorage` — хранилище медиатеки: `MediaStore` (протокол) → `FileMediaStore` (+`+Import`, `+Edits`, `+Order` — свой порядок файлов),
+  `MediaChangeBroadcaster`, `StagingRecovery`, `LibraryModels` (`SavedMedia`), `MediaImage` (чтение и поворот картинки),
+  `ThumbnailCache` (миниатюры в памяти и на диске), `CoverStore` (обложки видео).
+- `Library/` — экраны медиатеки:
   - сетка: `VideoLibraryViewController` (+`+Chrome`, `+Selection`, `+Actions`, `+Playback`), `LibraryGridModel`, `VideoCell`,
     `LibraryEdgeSwipe` (свайп назад), `VideoCoverPickerController` (выбор обложки);
   - просмотр: `MediaViewerController` (+`+Dismiss`, `+Replace`), `MediaPageController`, `MediaViewerTopBar`, `MediaViewerBottomBar`,
     `VideoProgressBar`, `MediaFileInfo` (данные для «Инфо»);
   - PIN: `LibraryPasswordController` — обёртка над SwiftUI `PINEntryView`, `PINKeypad`, `PINEntryModel`, `PINEntryPrompt`;
   - импорт и экспорт: `LibraryImport` + `ImportPhotoPickerHost`, `PhotoPickerSupport`, `HiddenAlbumConfirmation`, `UIButton+HiddenAlbumBadge`.
-- `Editor/` — `EditService` (сохранение правок), `PhotoRenderer`, `VideoEditComposition`, `CropGeometry`, `TrimGeometry`;
-  экраны `PhotoEditor`, `VideoEditorViewController`, `CropOverlayView`, `AspectRatioStrip`, `TrimControlView`.
+- `Modules/…/Editing` — `EditService` (сохранение правок), `PhotoRenderer`, `VideoEditComposition`, `CropGeometry`, `TrimGeometry`.
+- `Editor/` — экраны `PhotoEditor`, `VideoEditorViewController`, `CropOverlayView`, `AspectRatioStrip`, `TrimControlView`.
 
 Где искать по задаче:
-- камера, разрешения, зум, смена камеры → `Camera/CaptureEngine.swift`
-- запись, writer, прогрев → `Camera/RecordingPipeline.swift`, `RecordingWriter.swift`; кнопки → `Camera/ViewController+Capture.swift`
+- камера, разрешения, зум, смена камеры → `Capture/CaptureEngine.swift`
+- запись, writer, прогрев → `Capture/RecordingPipeline.swift`, `RecordingWriter.swift`; кнопки → `Camera/ViewController+Capture.swift`
 - профили, блокировка, проверка PIN → `Access/AccessSession.swift`; вид экрана PIN → `Library/PINEntryView.swift`; реакция UI на блокировку → `App/AppCoordinator.swift`
 - открыть/закрыть экран → `App/AppCoordinator+Presentation.swift` (+ `AppRoute`, если новый маршрут)
-- сохранение, удаление, импорт, экспорт файлов → `Library/FileMediaStore*.swift`
-- сохранение правок → `Editor/EditService.swift`; звук и Bluetooth → `Audio/AudioSessionService.swift`; ТВ → `Display/`, вид ТВ — `Camera/CameraDisplay.swift`
+- сохранение, удаление, импорт, экспорт файлов → `MediaStorage/FileMediaStore*.swift`
+- сохранение правок → `Editing/EditService.swift`; звук и Bluetooth → `Audio/AudioSessionService.swift`; ТВ → `Display/`, вид ТВ — `Camera/CameraDisplay.swift`
 
 Куда класть новый код:
-- Логика, которой не нужен UIKit-экран, — в сервис нужной папки (или новый сервис там же), экземпляр в `AppEnvironment`,
+- Логика, которой не нужен UIKit-экран, — в сервис нужного модуля `Modules/` (или новый сервис там же), экземпляр в `AppEnvironment`,
   в экран — через свойство/конструктор. Не делать новых синглтонов и глобальной статики.
 - Новая операция с файлами — метод в `MediaStore` (протокол) и `FileMediaStore`, с параметром `ProfileID`;
   изменения сообщать через `MediaChange`, не через `NotificationCenter`.
+- В модулях `public` — только то, что нужно приложению; `public`-структуре нужен явный `public init`, а `Sendable` писать явно.
+  Модули не зависят от экранов; новую зависимость между ними добавлять в `Modules/Package.swift`.
 - Новый экран — в папку своей фичи; показывать и закрывать через `AppCoordinator`. Если экран держит фоновую работу,
   реализовать `PendingWorkCancelling`, чтобы блокировка её отменяла.
 - Чистую логику (геометрия, форматирование, модели состояний) выносить в отдельный тип и покрывать тестом
-  в `JustCameraTests/<Тип>Tests.swift`.
+  в `JustCameraTests/<Тип>Tests.swift` (`@testable import` нужного модуля).
 
 ## Правила
 - Работать на ветке `master`, по коммиту на шаг; новые ветки не создавать.
@@ -73,7 +78,7 @@
 - AVCaptureSession меняется только на `sessionQueue`, состояние writer — только на `writerQueue`.
 - Любая операция с файлами медиатеки должна знать свой профиль (`ProfileID`).
 - Не писать PIN-коды и другие секреты в документы, логи и сообщения коммитов.
-- Отладочный вывод — всегда через `Logger.log(...)` (`App/Logger.swift`). `print`, `NSLog` и `os.Logger` в коде не писать,
+- Отладочный вывод — всегда через `Logger.log(...)` (модуль `Logging`). `print`, `NSLog` и `os.Logger` в коде не писать,
   `#if DEBUG` вокруг вызова не ставить: проверка уже внутри `Logger`.
 
 ## Не читать (запрещено в `.claude/settings.json`)
@@ -92,7 +97,6 @@
 ## Решения владельца (не менять без его просьбы)
 - Кнопка наушников под замком не запускает запись, а только останавливает идущую.
 - Медиатека остаётся в iCloud-бэкапе: `isExcludedFromBackup = false` в `FileMediaStore.protect`.
-- Локальные Swift-пакеты по модулям (остаток шага 10 миграции) не делать.
 
 ## Состояние проекта
 Перед работой с кодом прочитать начало `PROGRESS.md` (`limit: 20`): что в работе и известные баги.

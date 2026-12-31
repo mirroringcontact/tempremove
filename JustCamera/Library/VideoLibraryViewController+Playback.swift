@@ -1,3 +1,4 @@
+import MediaStorage
 import UIKit
 
 /// Opening files from the grid in the media viewer.

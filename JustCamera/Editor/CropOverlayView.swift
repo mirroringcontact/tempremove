@@ -1,3 +1,4 @@
+import Editing
 import UIKit
 
 // MARK: - Crop overlay (shared with the photo editor)

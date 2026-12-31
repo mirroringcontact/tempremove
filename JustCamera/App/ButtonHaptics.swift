@@ -1,6 +1,8 @@
+import Audio
 import AVFAudio
 import CoreHaptics
 import Foundation
+import Logging
 
 @MainActor
 final class ButtonHaptics {

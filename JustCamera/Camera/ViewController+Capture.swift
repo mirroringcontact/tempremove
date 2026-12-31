@@ -1,6 +1,8 @@
 import AVFoundation
 import AVKit
+import Capture
 import CoreImage
+import Logging
 import UIKit
 
 extension ViewController {

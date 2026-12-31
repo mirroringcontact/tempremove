@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import MediaStorage
 @testable import TestCamera
 
 struct LibraryGridModelTests {

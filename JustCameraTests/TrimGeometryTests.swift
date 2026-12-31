@@ -1,5 +1,6 @@
 import CoreGraphics
 import Testing
+@testable import Editing
 @testable import TestCamera
 
 struct TrimGeometryTests {

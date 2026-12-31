@@ -10,7 +10,11 @@
 `AppDelegate.cameraController` и `enum VideoLibrary` удалены.
 
 ## Модули
-| Папка / тип | Отвечает за | Поток |
+Сервисы лежат в локальном пакете `Modules/` (один пакет, продукт `Modules`), модули `Logging`, `Access`, `Audio`, `MediaStorage`,
+`Editing`, `Capture`: границы проверяет компилятор. Экраны, `AppEnvironment` и `ExternalDisplayService` — в цели приложения
+(`JustCamera/`): экраны и координатор ссылаются друг на друга, поэтому в пакет не вынесены.
+
+| Модуль или папка / тип | Отвечает за | Поток |
 |---|---|---|
 | `App/AppEnvironment` | собирает сервисы один раз (`AppDelegate.environment` = `AppEnvironment.live()`) | main |
 | `App/AppCoordinator` (+`+Presentation`) | навигация: оверлеи, медиатека, плеер, экран PIN; реакция на блокировку; чёрная шторка | main |
@@ -18,14 +22,14 @@
 | `Access/AccessSession` | состояние `locked` / `unlocked(ProfileID)`, проверка PIN, лимит попыток, автоблокировка через 5 с в фоне | main (хеширование в `Task.detached`) |
 | `Access/KeychainAccessStorage` | хеши PIN и счётчик ошибок в Keychain (за протоколом `AccessStorage`) | вызывающий |
 | `Access/PINCredential`, `PINAttemptPolicy` | PBKDF2-SHA256 с солью; задержки после ошибок | — |
-| `Library/MediaStore` → `FileMediaStore` (+`+Import`, `+Edits`, `+Order`), `CoverStore`, `ThumbnailCache` | папки профилей, список и свой порядок, обложки видео, миниатюры, удаление, staging, импорт из Фото, экспорт в скрытый альбом, правки, поток `MediaChange` | потокобезопасен (`NSLock`), файловая работа на потоке вызывающего — звать не с главного |
+| `MediaStorage/MediaStore` → `FileMediaStore` (+`+Import`, `+Edits`, `+Order`), `CoverStore`, `ThumbnailCache` | папки профилей, список и свой порядок, обложки видео, миниатюры, удаление, staging, импорт из Фото, экспорт в скрытый альбом, правки, поток `MediaChange` | потокобезопасен (`NSLock`), файловая работа на потоке вызывающего — звать не с главного |
 | `Audio/AudioSessionService` | единственный, кто настраивает `AVAudioSession`: режимы `recording` / `playbackWhileRecording` / `playback`, выбор Bluetooth-входа, хаптика во время записи | своя очередь `audio.session.queue` |
-| `Camera/CaptureEngine` | `AVCaptureSession`: разрешения, входы/выходы, качество, зум, смена камеры с откатом, прерывания, `mediaServicesWereReset`, пауза под просмотр; наружу `AsyncStream<CaptureState>` | `sessionQueue` |
-| `Camera/RecordingPipeline` (+`RecordingWriter`) | запись как значение `Recording(url, profile)`; writer, рендер кадра, фоновый прогрев, остановка при нехватке места (< 500 МБ) | `writerQueue`, `prewarmQueue`, `spaceQueue`; флаги под `NSLock` |
-| `Camera/SkinSmoother` + `FaceTracker` | фильтр кожи на кадрах камеры (превью, ТВ, запись); маска лица через Vision | очередь кадров; поиск лица — `camera.face.queue` |
+| `Capture/CaptureEngine` | `AVCaptureSession`: разрешения, входы/выходы, качество, зум, смена камеры с откатом, прерывания, `mediaServicesWereReset`, пауза под просмотр; наружу `AsyncStream<CaptureState>` | `sessionQueue` |
+| `Capture/RecordingPipeline` (+`RecordingWriter`) | запись как значение `Recording(url, profile)`; writer, рендер кадра, фоновый прогрев, остановка при нехватке места (< 500 МБ) | `writerQueue`, `prewarmQueue`, `spaceQueue`; флаги под `NSLock` |
+| `Capture/SkinSmoother` + `FaceTracker` | фильтр кожи на кадрах камеры (превью, ТВ, запись); маска лица через Vision | очередь кадров; поиск лица — `camera.face.queue` |
 | `Display/ExternalDisplayService` (+`TVPictureInPicture`) | модель `ExternalDisplayContent` для ТВ (камера / фото / видео + вьюпорт + поворот), включение сцены ТВ | main |
-| `Display/CameraFrameSink` | кадры камеры на ТВ без `sync` с главного | `NSLock` |
-| `Editor/EditService` (+`PhotoRenderer`, `VideoEditComposition`) | сохранение правок: фото в полном разрешении через ImageIO с метаданными, отменяемый экспорт видео | `Task.detached`, отмена через отмену задачи |
+| `Capture/CameraFrameSink` | кадры камеры на ТВ без `sync` с главного | `NSLock` |
+| `Editing/EditService` (+`PhotoRenderer`, `VideoEditComposition`) | сохранение правок: фото в полном разрешении через ImageIO с метаданными, отменяемый экспорт видео | `Task.detached`, отмена через отмену задачи |
 | `Camera/ViewController` (+`+Capture`, `+Television`, `+SkinFilter`) | экран камеры: превью, кнопки, приём кадров (`videoOutputQueue`, `audioOutputQueue`) и раздача их в `RecordingPipeline` и `CameraFrameSink` | main + очереди вывода |
 | `Library/VideoLibraryViewController` (+`+Chrome`, `+Selection`, `+Actions`, `+Playback`) | сетка медиатеки; список и выбор в `LibraryGridModel` (чистая модель с тестами) | main |
 | `Library/MediaViewerController` (+`+Dismiss`, `+Replace`, `MediaPageController`, `MediaViewerTopBar`, `MediaViewerBottomBar`, `VideoProgressBar`) | единый просмотр фото и видео, листание по URL файла, панели неподвижны | main |
@@ -45,6 +49,9 @@ SceneDelegate ─▶ AppCoordinator ─▶ экраны (камера, меди�
    RecordingPipeline ─▶ MediaStore ◀─ EditService
    ExternalDisplayService ─▶ CameraFrameSink
 ```
+
+Между модулями (`Modules/Package.swift`): `Audio → Logging`; `MediaStorage → Access`; `Editing → Access, MediaStorage`;
+`Capture → Access, Audio, Logging, MediaStorage`.
 
 - Сервисы не знают про экраны и координатор. UIKit в сервисах: `ExternalDisplayService` работает со сценой
   и `CameraDisplayView`; `MediaStore` принимает `NSItemProvider` / `PHAsset`.
@@ -128,7 +135,3 @@ SceneDelegate ─▶ AppCoordinator ─▶ экраны (камера, меди�
 Swift Testing в `JustCameraTests/`: геометрия, `AccessSession` и PIN, `FileMediaStore` на временной папке, `ThumbnailCache`,
 `AppRoute`, `LibraryGridModel`, `RecordingPipeline` (кадры → воспроизводимый файл), `EditService`, `PhotoRenderer`,
 `ExternalDisplayService`. Камеру, Bluetooth, ТВ и Keychain на устройстве проверяет человек.
-
-## Отложено
-Локальные Swift-пакеты по модулям (часть шага 10 плана) отложены решением владельца (2026-12-10).
-Вторая часть шага, Swift 6, сделана 2027-01-01.

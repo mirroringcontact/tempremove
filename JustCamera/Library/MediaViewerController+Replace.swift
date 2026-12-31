@@ -1,3 +1,4 @@
+import MediaStorage
 import Photos
 import PhotosUI
 import UIKit

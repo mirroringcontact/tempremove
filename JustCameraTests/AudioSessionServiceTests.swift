@@ -1,5 +1,6 @@
 import AVFAudio
 import Testing
+@testable import Audio
 @testable import TestCamera
 
 struct AudioSessionServiceTests {

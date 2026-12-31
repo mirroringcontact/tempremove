@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import Access
 @testable import TestCamera
 
 final class InMemoryAccessStorage: AccessStorage {

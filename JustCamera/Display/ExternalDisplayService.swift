@@ -1,4 +1,5 @@
 import AVFoundation
+import Capture
 import UIKit
 
 /// Drives the external screen (TV). Screens describe what to show through `content`;

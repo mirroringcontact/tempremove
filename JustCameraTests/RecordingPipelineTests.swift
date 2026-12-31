@@ -1,6 +1,8 @@
 import AVFoundation
 import Foundation
 import Testing
+@testable import Capture
+@testable import MediaStorage
 @testable import TestCamera
 
 @MainActor

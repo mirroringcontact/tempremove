@@ -1,4 +1,5 @@
 import AVFoundation
+import Editing
 import UIKit
 
 // MARK: - Trim control
