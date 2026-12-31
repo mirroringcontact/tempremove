@@ -2,8 +2,7 @@ import AVFoundation
 import UIKit
 
 final class VideoEditorViewController: UIViewController {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
     private enum Mode { case trim, crop, sound }
 
     private let sourceURL: URL
@@ -39,6 +38,7 @@ final class VideoEditorViewController: UIViewController {
     private let trimControl = TrimControlView()
     private let rangeLabel = UILabel()
     private let aspectControl = UISegmentedControl(items: ["Оригинал", "Свободно", "Экран", "16:9", "9:16", "1:1", "4:3", "3:4"])
+    private lazy var aspectStrip = AspectRatioStrip(control: aspectControl)
     private let soundSwitch = UISwitch()
     private let trimContainer = UIStackView()
     private let cropContainer = UIStackView()
@@ -227,6 +227,9 @@ final class VideoEditorViewController: UIViewController {
         cropHint.font = .preferredFont(forTextStyle: .caption1)
         cropHint.textColor = .secondaryLabel
         cropHint.textAlignment = .center
+        cropHint.numberOfLines = 2
+        cropHint.adjustsFontSizeToFitWidth = true
+        cropHint.minimumScaleFactor = 0.7
         var rotateConfiguration = UIButton.Configuration.plain()
         rotateConfiguration.image = UIImage(systemName: "rotate.left")
         rotateConfiguration.baseForegroundColor = .white
@@ -235,7 +238,7 @@ final class VideoEditorViewController: UIViewController {
         rotateButton.addAction(UIAction { [weak self] _ in self?.rotateByQuarter() }, for: .touchUpInside)
         rotateButton.widthAnchor.constraint(equalToConstant: 44).isActive = true
         rotateButton.setContentHuggingPriority(.required, for: .horizontal)
-        let cropRow = UIStackView(arrangedSubviews: [rotateButton, aspectControl])
+        let cropRow = UIStackView(arrangedSubviews: [rotateButton, aspectStrip])
         cropRow.axis = .horizontal
         cropRow.alignment = .center
         cropRow.spacing = 8
@@ -530,7 +533,7 @@ final class VideoEditorViewController: UIViewController {
         guard displaySize.width > 1, displaySize.height > 1 else { return }
         ButtonHaptics.shared.play()
         quarterTurns = (quarterTurns + 1) % 4
-        aspectControl.selectedSegmentIndex = 0
+        aspectStrip.selectOriginal()
         cropOverlay.aspectRatio = orientedSize.width / orientedSize.height
         view.setNeedsLayout()
         view.layoutIfNeeded()

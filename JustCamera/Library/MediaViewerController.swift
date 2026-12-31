@@ -75,7 +75,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
     /// Reading `isTVAvailable` here makes UIKit run this again when a TV is attached or detached.
     override func updateProperties() {
         super.updateProperties()
-        progressBar.setTVLayout(available: display.isTVAvailable, fullScreen: display.isVideoFullScreen)
+        progressBar.setTVLayout(available: display.isTVAvailable, layout: display.videoLayout)
     }
 
     override func viewDidLayoutSubviews() {
@@ -286,7 +286,7 @@ final class MediaViewerController: UIViewController, UIPageViewControllerDataSou
 
     private func toggleTVLayout() {
         ButtonHaptics.shared.play()
-        display.setVideoFullScreen(!display.isVideoFullScreen)
+        display.cycleVideoLayout()
         setNeedsUpdateProperties()
     }
 

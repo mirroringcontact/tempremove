@@ -40,6 +40,7 @@ final class CameraDisplayView: UIView {
     /// Holds library video: the 16:9 stage when full screen, else a window in the corner over the live camera.
     private let mediaContainer = CALayer()
     private var videoFullScreen = false
+    private var videoWindowScale: CGFloat = 1
     private var photoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
     private var videoViewport = CGRect(x: 0, y: 0, width: 1, height: 1)
     private var videoQuarterTurns = 0
@@ -119,7 +120,9 @@ final class CameraDisplayView: UIView {
         setNeedsLayout()
     }
 
-    func showVideo(_ player: AVPlayer, fullScreen: Bool) {
+    func showVideo(_ player: AVPlayer, layout: TVVideoLayout) {
+        let fullScreen = layout == .full
+        videoWindowScale = layout.windowScale
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -253,13 +256,14 @@ final class CameraDisplayView: UIView {
         mediaPlayerLayer.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(turns) * .pi / 2))
     }
 
-    /// The whole video, turned as on the phone, in a window over the camera. The phone's zoom is not repeated
-    /// there: the window is too small for it to help.
+    /// The part of the video the phone shows (its zoom), turned as on the phone, in a window over the camera.
+    /// The window takes the aspect of that part, so nothing is letterboxed.
     private func layoutWindowedVideo() {
         let native = mediaPlayerLayer.player?.currentItem?.presentationSize ?? .zero
         let turns = videoQuarterTurns
         let oriented = turns % 2 == 1 ? CGSize(width: native.height, height: native.width) : native
-        let window = TVPictureInPicture.frame(videoSize: oriented, in: bounds)
+        let visible = CGSize(width: oriented.width * videoViewport.width, height: oriented.height * videoViewport.height)
+        let window = TVPictureInPicture.frame(videoSize: visible, in: bounds, scale: videoWindowScale)
         // Size not known yet: keep the window hidden instead of showing an empty frame.
         mediaContainer.opacity = window.isEmpty ? 0 : 1
         guard !window.isEmpty else { return }
@@ -267,11 +271,12 @@ final class CameraDisplayView: UIView {
         mediaPlayerLayer.opacity = 1
         mediaPlayerLayer.videoGravity = .resize
         let local = CGRect(origin: .zero, size: window.size)
-        let nativeSize = turns % 2 == 1 ? CGSize(width: local.height, height: local.width) : local.size
+        let full = Self.frame(for: visible, viewport: videoViewport, in: local)
+        let nativeSize = turns % 2 == 1 ? CGSize(width: full.height, height: full.width) : full.size
         mediaPlayerLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         mediaPlayerLayer.setAffineTransform(.identity)
         mediaPlayerLayer.bounds = CGRect(origin: .zero, size: nativeSize)
-        mediaPlayerLayer.position = CGPoint(x: local.midX, y: local.midY)
+        mediaPlayerLayer.position = CGPoint(x: full.midX, y: full.midY)
         mediaPlayerLayer.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(turns) * .pi / 2))
     }
 

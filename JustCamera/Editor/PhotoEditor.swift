@@ -1,8 +1,7 @@
 import UIKit
 
 final class PhotoEditorViewController: UIViewController {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .landscape }
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .landscapeRight }
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
     private enum Mode { case crop, rotate }
 
     private let sourceURL: URL
@@ -20,6 +19,7 @@ final class PhotoEditorViewController: UIViewController {
     private let imageView = UIImageView()
     private let cropOverlay = CropOverlayView()
     private let aspectControl = UISegmentedControl(items: ["Оригинал", "Свободно", "Экран", "16:9", "9:16", "1:1", "4:3", "3:4"])
+    private lazy var aspectStrip = AspectRatioStrip(control: aspectControl)
     private let cropContainer = UIStackView()
     private let rotateContainer = UIStackView()
     private let angleLabel = UILabel()
@@ -114,9 +114,12 @@ final class PhotoEditorViewController: UIViewController {
         cropHint.font = .preferredFont(forTextStyle: .caption1)
         cropHint.textColor = .secondaryLabel
         cropHint.textAlignment = .center
+        cropHint.numberOfLines = 2
+        cropHint.adjustsFontSizeToFitWidth = true
+        cropHint.minimumScaleFactor = 0.7
         cropContainer.axis = .vertical
         cropContainer.spacing = 8
-        cropContainer.addArrangedSubview(aspectControl)
+        cropContainer.addArrangedSubview(aspectStrip)
         cropContainer.addArrangedSubview(cropHint)
 
         let rotate = UIButton(type: .system)
@@ -268,7 +271,7 @@ final class PhotoEditorViewController: UIViewController {
         ButtonHaptics.shared.play()
         quarterTurns = (quarterTurns + 1) % 4
         cropOverlay.setNormalizedCrop(CGRect(x: 0, y: 0, width: 1, height: 1))
-        aspectControl.selectedSegmentIndex = 0
+        aspectStrip.selectOriginal()
         showCurrentImage()
     }
 
@@ -276,7 +279,7 @@ final class PhotoEditorViewController: UIViewController {
         ButtonHaptics.shared.play()
         quarterTurns = 0
         cropOverlay.setNormalizedCrop(CGRect(x: 0, y: 0, width: 1, height: 1))
-        aspectControl.selectedSegmentIndex = 0
+        aspectStrip.selectOriginal()
         showCurrentImage()
     }
 

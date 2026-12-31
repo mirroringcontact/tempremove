@@ -22,12 +22,19 @@ struct ExternalDisplayServiceTests {
 
     @Test func videoLayoutIsKeptBetweenVideos() {
         let display = ExternalDisplayService()
-        #expect(!display.isVideoFullScreen)
-        display.setVideoFullScreen(true)
+        #expect(display.videoLayout == .mini)
+        display.cycleVideoLayout()
+        #expect(display.videoLayout == .half)
+        display.cycleVideoLayout()
+        #expect(display.videoLayout == .full)
+        display.cycleVideoLayout()
+        #expect(display.videoLayout == .mini)
+        display.cycleVideoLayout()
+        display.cycleVideoLayout()
         display.showVideo(AVPlayer())
         display.showCamera()
         display.showVideo(AVPlayer())
-        #expect(display.isVideoFullScreen)
+        #expect(display.videoLayout == .full)
     }
 
     @Test func mediaCompareByIdentity() {

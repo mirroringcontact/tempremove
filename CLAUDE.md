@@ -22,7 +22,7 @@
 - `Access/` — `AccessSession` (профиль, блокировка, автоблокировка, проверка PIN), `ProfileID`,
   `PINCredential`, `PINAttemptPolicy`, `AccessStorage` + `KeychainAccessStorage`.
 - `Audio/` — `AudioSessionService`, единственный владелец `AVAudioSession`.
-- `Camera/` — `CaptureEngine` (`AVCaptureSession`), `CaptureState`, `ZoomLevel`, `RecordingPipeline` + `RecordingWriter`,
+- `Camera/` — `CaptureEngine` (`AVCaptureSession`), `CaptureState`, `ZoomLevel`, `CameraPositionStore`, `RecordingPipeline` + `RecordingWriter`,
   `RecordingFrameSize`; экран камеры `ViewController` (+`+Capture`, `+Television`); `CameraDisplay.swift` — сцена и вид ТВ.
 - `Display/` — `ExternalDisplayService`, `ExternalDisplayContent`, `CameraFrameSink`.
 - `Library/` — хранилище: `MediaStore` (протокол) → `FileMediaStore` (+`+Import`, `+Edits`), `MediaChangeBroadcaster`,
@@ -31,7 +31,7 @@
   `VideoCell`, `MediaViewerController` (+`MediaPageController`, `MediaViewerTopBar`, `VideoProgressBar`), `LibraryPasswordController`,
   `LibraryImport` + `ImportPhotoPickerHost`.
 - `Editor/` — `EditService` (сохранение правок), `PhotoRenderer`, `VideoEditComposition`, `CropGeometry`, `TrimGeometry`;
-  экраны `PhotoEditor`, `VideoEditorViewController`, `CropOverlayView`, `TrimControlView`.
+  экраны `PhotoEditor`, `VideoEditorViewController`, `CropOverlayView`, `AspectRatioStrip`, `TrimControlView`.
 
 Где искать по задаче:
 - камера, разрешения, зум, смена камеры → `Camera/CaptureEngine.swift`
@@ -69,6 +69,7 @@
 
 ## Сборка и тесты
 Сырой вывод `xcodebuild` огромный. Всегда фильтровать.
+Сборка + юнит-тесты одной командой: `scripts/check.sh`. Сборка, установка и запуск на iPhone: `scripts/install.sh`.
 
 Схема `JustCamera`, цели `TestCamera` (приложение), `JustCameraTests`, `JustCameraUITests`.
 Вывод всегда через `xcbeautify --quiet` (установлен): показывает только ошибки, предупреждения и итог.

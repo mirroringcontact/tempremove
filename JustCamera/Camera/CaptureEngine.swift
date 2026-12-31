@@ -15,11 +15,12 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     var isRecording: @Sendable () -> Bool = { false }
 
     private let audio: AudioSessionService
+    private let positionStore = CameraPositionStore()
     private let stateContinuation: AsyncStream<CaptureState>.Continuation
     // Accessed only on sessionQueue.
     private var videoInput: AVCaptureDeviceInput?
     private var audioInput: AVCaptureDeviceInput?
-    private var position: AVCaptureDevice.Position = .back
+    private var position: AVCaptureDevice.Position
     private var requestedQuality: CaptureQuality = .uhd4K
     private var zoom: ZoomLevel = .defaultZoom
     private var isConfigured = false
@@ -28,6 +29,7 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
 
     init(audio: AudioSessionService) {
         self.audio = audio
+        position = positionStore.position
         (states, stateContinuation) = AsyncStream.makeStream(of: CaptureState.self, bufferingPolicy: .bufferingNewest(8))
         super.init()
         // AudioSessionService owns the audio session. Left on, the capture session reconfigures it
@@ -92,10 +94,20 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
     private func configure() throws {
         session.beginConfiguration()
         defer { session.commitConfiguration() }
-        try replaceVideoInput(position: position)
+        do {
+            try replaceVideoInput(position: position)
+        } catch where position == .front {
+            // The remembered front camera is unavailable: open the back one rather than nothing.
+            try replaceVideoInput(position: .back)
+            position = .back
+        }
         try addAudioInput()
         if !session.outputs.contains(videoOutput), session.canAddOutput(videoOutput) {
             session.addOutput(videoOutput)
+        }
+        if position == .front {
+            // Same picture as after switching to the front camera by hand.
+            orientVideoOutput(.landscapeRight)
         }
         if !session.outputs.contains(audioOutput), session.canAddOutput(audioOutput) {
             session.addOutput(audioOutput)
@@ -132,6 +144,13 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
         }
         session.addInput(input)
         videoInput = input
+    }
+
+    /// Turns the video output and mirrors it for the front camera. Runs on sessionQueue.
+    private func orientVideoOutput(_ orientation: AVCaptureVideoOrientation) {
+        guard let connection = videoOutput.connection(with: .video), connection.isVideoMirroringSupported else { return }
+        connection.videoOrientation = orientation
+        connection.isVideoMirrored = position == .front
     }
 
     private func addAudioInput() throws {
@@ -189,10 +208,8 @@ final class CaptureEngine: NSObject, @unchecked Sendable {
                 try replaceVideoInput(position: newPosition)
                 position = newPosition
                 zoom = .defaultZoom
-                if let connection = videoOutput.connection(with: .video), connection.isVideoMirroringSupported {
-                    connection.videoOrientation = outputOrientation
-                    connection.isVideoMirrored = newPosition == .front
-                }
+                positionStore.save(newPosition)
+                orientVideoOutput(outputOrientation)
             } catch {
                 failure = error
             }

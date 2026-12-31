@@ -4,7 +4,7 @@ import CoreImage
 import UIKit
 
 final class ViewController: UIViewController, UIGestureRecognizerDelegate {
-    /// The lock screen is portrait, the library and its viewer may be either way, everything else is landscape.
+    /// The lock screen is portrait, the library, its viewer and the editors may be either way, everything else is landscape.
     var allowsPortraitScreens: Bool { isLockScreenUp || isLibraryOnly || holdsPortraitUntilCovered }
     /// The code is accepted (the app is unlocked) a moment before the lock screen closes: until it has,
     /// the screen stays portrait, or the system spins it under the fading keypad.
@@ -14,7 +14,10 @@ final class ViewController: UIViewController, UIGestureRecognizerDelegate {
     private var holdsPortraitUntilCovered: Bool { isTurningCovered && !turnsInstantly }
     /// Alerts keep the shape of the library under them.
     private var isLibraryOnly: Bool {
-        coordinator?.isLibraryOpen == true && coordinator?.overlays.allSatisfy { $0 is MediaViewerController || $0 is AppAlertController } == true
+        coordinator?.isLibraryOpen == true && coordinator?.overlays.allSatisfy {
+            $0 is MediaViewerController || $0 is PhotoEditorViewController || $0 is VideoEditorViewController
+                || $0 is AppAlertController
+        } == true
     }
     /// Only the camera is on screen (an alert over it counts too).
     var showsOnlyCamera: Bool {

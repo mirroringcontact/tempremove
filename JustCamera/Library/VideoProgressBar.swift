@@ -191,11 +191,16 @@ final class VideoProgressBar: UIView {
         muteButton.accessibilityLabel = muted ? "Включить звук" : "Выключить звук"
     }
 
-    /// `fullScreen`: how the TV shows the video now; the button offers the other way.
-    func setTVLayout(available: Bool, fullScreen: Bool) {
+    /// `layout`: how the TV shows the video now; each tap goes to the next one.
+    func setTVLayout(available: Bool, layout: TVVideoLayout) {
         tvButton.isHidden = !available
-        tvButton.configuration?.image = UIImage(systemName: fullScreen ? "pip.enter" : "pip.exit")
-        tvButton.accessibilityLabel = fullScreen ? "Видео на ТВ в окне" : "Видео на ТВ на весь экран"
+        let (icon, label): (String, String) = switch layout {
+        case .mini: ("pip.exit", "Видео на ТВ в мини-окошке")
+        case .full: ("pip.enter", "Видео на ТВ на весь экран")
+        case .half: ("rectangle.inset.filled", "Видео на ТВ на пол-экрана")
+        }
+        tvButton.configuration?.image = UIImage(systemName: icon)
+        tvButton.accessibilityLabel = label
     }
 
     private func showPlaying(_ playing: Bool) {
